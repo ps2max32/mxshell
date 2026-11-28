@@ -461,6 +461,9 @@ int main(int argc, char **argv) {
      in the standalone build) */
   ev_port = mx_port_create("mxshell");
   if (ev_port > 0 && mx_proc_events(ev_port) == 0) {
+    /* only the hints it uses: beside a game nothing else wakes it */
+    mx_proc_event_mask(MX_EVENT_BIT(MX_EVENT_DEVICE) | MX_EVENT_BIT(MX_EVENT_NOTIFY) |
+                       MX_EVENT_BIT(MX_EVENT_SETTING));
     ev_sema = mx_sema_create(0, 64);
     mx_thread_start(ev_thread, 0, ev_stack, sizeof ev_stack, mx_thread_prio(mx_thread_self()) - 1);
   }
