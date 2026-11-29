@@ -22,7 +22,6 @@ SWAP_MIB=${SWAP_MIB:-64}
 # id|title|year|type|elf under build/apps|data directories|description
 GAMES='
 quake1|Quake|1996|Shooter|quake1/quake1.elf|id1|First person shooter, on GLQuake.
-quakespasm|QuakeSpasm|1996|Shooter|quakespasm/quakespasm.elf|id1|Quake on the QuakeSpasm engine.
 quake2|Quake II|1997|Shooter|quake2/quake2.elf|baseq2|First person shooter with a connected campaign.
 quake3|Quake III Arena|1999|Shooter|quake3/quake3.elf|baseq3|Arena shooter, on ioquake3.
 hexen2|Hexen II|1997|Action RPG|hexen2/hexen2.elf|data1|Action role-playing game with four character classes.
