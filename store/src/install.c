@@ -36,8 +36,24 @@ struct record {
   int n;
 };
 
+/* An entry's folder in PS2MAX: mx OS's own programs (mxshell, mxstore: an id
+   that starts with "mx") in capitals, MXSHELL/ and MXSTORE/ as on the
+   release's stick; every other one as its id */
+static const char *dir_of(const char *id) {
+  static char d[2][32];
+  static int k;
+  if (strncmp(id, "mx", 2))
+    return id;
+  char *o = d[k ^= 1];
+  u32 i = 0;
+  for (; id[i] && i + 1 < sizeof d[0]; i++)
+    o[i] = id[i] >= 'a' && id[i] <= 'z' ? (char)(id[i] - 'a' + 'A') : id[i];
+  o[i] = 0;
+  return o;
+}
+
 static void path_of(char *out, int len, int dev, const char *id, const char *file) {
-  mx_snprintf(out, len, "%s/%s%s%s", sdevs[dev].base, id, file ? "/" : "", file ? file : "");
+  mx_snprintf(out, len, "%s/%s%s%s", sdevs[dev].base, dir_of(id), file ? "/" : "", file ? file : "");
 }
 
 static int record_read(int dev, const char *id, struct record *r) {
@@ -304,9 +320,9 @@ void data_path(char *out, int len, const struct entry *e, int dev, const char *f
   if (d && !strncmp(d, "../", 3))
     mx_snprintf(out, len, "%s/%s/%s", sdevs[dev].base, d + 3, file);
   else if (d && *d)
-    mx_snprintf(out, len, "%s/%s/%s/%s", sdevs[dev].base, e->id, d, file);
+    mx_snprintf(out, len, "%s/%s/%s/%s", sdevs[dev].base, dir_of(e->id), d, file);
   else
-    mx_snprintf(out, len, "%s/%s/%s", sdevs[dev].base, e->id, file);
+    mx_snprintf(out, len, "%s/%s/%s", sdevs[dev].base, dir_of(e->id), file);
 }
 
 int data_there(const struct entry *e, int dev, const char *file) {
@@ -551,7 +567,7 @@ int install_entry(int ei, int dev) {
     const char *rel = name + idl + 1;
     if (!*rel || name[nl - 1] == '/') {
       char dp[320];
-      mx_snprintf(dp, sizeof dp, "%s/%s", sdevs[dev].base, name);
+      mx_snprintf(dp, sizeof dp, "%s/%s/%s", sdevs[dev].base, dir_of(e->id), rel);
       mkdirs(dp);
       continue;
     }
@@ -562,7 +578,7 @@ int install_entry(int ei, int dev) {
     if (!strcmp(rel, ".store"))
       continue;
     char fp[320];
-    mx_snprintf(fp, sizeof fp, "%s/%s", sdevs[dev].base, name);
+    mx_snprintf(fp, sizeof fp, "%s/%s/%s", sdevs[dev].base, dir_of(e->id), rel);
     r = unpack_one(zfd, local, method, cs, us, crc, fp, 0, 0);
     if (r)
       mx_snprintf(job.message, sizeof job.message, "%s", rel);

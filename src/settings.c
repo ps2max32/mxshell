@@ -1248,7 +1248,7 @@ void settings_input(void) {
         char r[24];
         mx_snprintf(r, sizeof r, "%s/PS2MAX", st_dev[st_sys].root);
         cfg_set("system.root", r);
-        cfg_set("shell.path", "mxshell/MXSHELL.ELF");
+        cfg_set("shell.path", "MXSHELL/MXSHELL.ELF");
         cfg_save();
         toast(N_DEVICE, "System folder set", r, 0);
       }

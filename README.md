@@ -40,7 +40,7 @@ What it does now (PLAN.md, phase A):
   R1 + R2 held in the first 30 s after the start sets the region's mode (the kernel's)), Network (kernel version 30: the status, link, speed, MAC, the DHCP lease; the address automatic (DHCP) or set by hand: left and right choose the mode, Manual shows the manual addresses kept last to edit, with Automatic the addresses in use; only Apply settings writes `net.mode`, `net.ip`, `net.mask`, `net.gw`, `net.dns`, which the kernel uses a second later),
   Storage (the kernel's devices with size, free space where known, games and the swap file;
   cross on one: ready to remove; the system folder (kernel version 47: a drive with a PS2MAX
-  folder, cross keeps it as `system.root` with `shell.path` `mxshell/MXSHELL.ELF`, from the next
+  folder, cross keeps it as `system.root` with `shell.path` `MXSHELL/MXSHELL.ELF`, from the next
   start); where MXOS's swap file is (`<device>/PS2MAX/SWAP.SWP`), or none; games from the PC),
   Controllers (kernel version 28, `src/pads.c`: the pads connected, each with its player, kind,
   link, battery and light bar, cross opens its own page (state, light bar colour, motors,
@@ -71,7 +71,7 @@ What it does now (PLAN.md, phase A):
   `tools/media-samples.sh build/pcsx2-test` downloads samples (Wikimedia Commons, Big Buck
   Bunny) and `make media-shot RUNNER=... MEDIA_ARGS="kind=video dev=host path=Media/Videos sel=1 open keys=rx"`
   plays one in PCSX2 (`keys=`: buttons a second apart).
-- **Store** (`store/`, MXSTORE, a tile in Apps: `make store` makes `PS2MAX/mxstore/` with
+- **Store** (`store/`, MXSTORE, a tile in Apps: `make store` makes `PS2MAX/mxstore/` (the store installs it as `MXSTORE/`) with
   `MXSTORE.ELF` and its `game.ini`): the programs of the signed index on GitHub Pages
   ([ps2max32/store](https://github.com/ps2max32/store), its format in `docs/index-format.md`
   there), a shelf per section (Games, Apps, System, Updates; emulators in Apps, as in the shell), a page per program (its
