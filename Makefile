@@ -131,7 +131,7 @@ media: $(OUT)/PS2MAX/media/PLAYER.ELF
 # An app of another project on the shell's drawing, font, video mode and
 # notifications (as Files): APP=<name> APP_SRCS=<its .c files, absolute>
 # APP_CFLAGS=<more flags> makes $(OUT)/app/<name>.elf. Quake 3's setup (the
-# converter of its data, apps/quake3 `make convert`) is one. Its sources are
+# converter of its data, games/quake3 `make convert`) is one. Its sources are
 # compiled without -ffast-math and -cl-single-precision-constant: they may
 # count on IEEE doubles (the converter makes what the PC makes, byte for byte)
 APP_FLAGS = $(filter-out -ffast-math -cl-single-precision-constant,$(SCFLAGS))
