@@ -13,13 +13,13 @@
 # copies what changed.
 set -eu
 PS2MAX=$(cd "$(dirname "$0")/../.." && pwd)
-APPS=$PS2MAX/build/apps
+BUILD=$PS2MAX/build/games
 DATA=${DATA:-$PS2MAX/build/ps2-hw-test}
 [ $# = 1 ] && [ -d "$1" ] || { echo "usage: $0 <mount point>" >&2; exit 2; }
 ROOT=$1/PS2MAX
 SWAP_MIB=${SWAP_MIB:-64}
 
-# id|title|year|type|elf under build/apps|data directories|description
+# id|title|year|type|elf under build/games|data directories|description
 GAMES='
 quake1|Quake|1996|Shooter|quake1/quake1.elf|id1|First person shooter, on GLQuake.
 quake2|Quake II|1997|Shooter|quake2/quake2.elf|baseq2|First person shooter with a connected campaign.
@@ -39,14 +39,14 @@ copy() { # FAT and exFAT: no owners, links or exact times
 mkdir -p "$ROOT"
 echo "$GAMES" | while IFS='|' read -r id title year type elf dirs desc; do
   [ -n "$id" ] || continue
-  [ -f "$APPS/$elf" ] || { echo "$id: no $elf, skipped" >&2; continue; }
+  [ -f "$BUILD/$elf" ] || { echo "$id: no $elf, skipped" >&2; continue; }
   [ -e "$DATA/$dirs" ] || { echo "$id: no data in $DATA/$dirs, skipped" >&2; continue; }
   echo "$id"
   mkdir -p "$ROOT/$id"
-  copy "$APPS/$elf" "$ROOT/$id/$id.elf"
+  copy "$BUILD/$elf" "$ROOT/$id/$id.elf"
   # the game's own keys (its package's game.ini)
   own=
-  for f in "$PS2MAX/apps/$id/ps2/game.ini" "$PS2MAX/apps/$id/code/ps2/game.ini"; do
+  for f in "$PS2MAX/games/$id/ps2/game.ini" "$PS2MAX/games/$id/code/ps2/game.ini"; do
     [ -f "$f" ] && own=$f && break
   done
   data=$(sed -n 's/^data=//p' "${own:-/dev/null}")
