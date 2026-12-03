@@ -407,7 +407,12 @@ static int spawn(int i, const char *elf, const char *argline) {
      (the Storage page) */
   static char dir[112];
   game_path(dir, sizeof dir, i, "");
-  return mx_proc_spawn_in(dir, argc, args, (u32)(e - args), 0);
+  int id = mx_proc_spawn_in(dir, argc, args, (u32)(e - args), 0);
+  /* the front is the game's at once (kernel version 63: a spawn keeps it);
+     the kernel turns the shell's picture off until the game sets its own */
+  if (id > 0)
+    mx_front_give(id);
+  return id;
 }
 
 int game_launch(int i) { return spawn(i, games[i].elf, games[i].args); }
