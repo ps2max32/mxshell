@@ -84,17 +84,18 @@ static void now_key(char *k, u32 n) {
               cfg_get("video.deflicker", "off"));
 }
 
-/* the mode from the settings, and video.depth (32: 24-bit colour where it
-   fits, 16: dithered) */
+/* the mode from the settings, drawn as the system draws (mx_screen_style:
+   video.beam, video.depth, video.deflicker) */
 void video_apply(void) {
-  int m = video_choice();
+  struct mx_screen_conf c;
+  struct mx_screen_style st;
+  video_conf(&c);
+  int m = video_of_screen(c.mode);
   now_key(applied, sizeof applied);
-  int laced = m == VM_480I || m == VM_576I, soft = laced && video_deflicker();
-  int flags = cfg_get("video.beam", "1")[0] == '1' && !soft ? MXGL_BEAM : 0;
-  if (flags && cfg_get("video.depth", "32")[0] == '3')
-    flags |= MXGL_RGB24;
+  mx_screen_style(&c, c.mode, &st);
+  int flags = (st.beam ? MXGL_BEAM : 0) | (st.rgb24 ? MXGL_RGB24 : 0);
   mxgl_set_mode(vmodes[m].gl | flags | MXGL_EXACT); /* the shell makes the settings */
-  mxgl_deflicker(soft);
+  mxgl_deflicker(st.deflicker);
   /* libgl falls back to the console's own mode for one it cannot set */
   int got = mxgl_mode();
   video_mode = m;

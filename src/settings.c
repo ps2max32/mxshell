@@ -485,7 +485,7 @@ static void page_video(float x0, float x1, float y) {
     case VR_SCALE: {
       static const char *const l[2] = {"Stretch", "Native"};
       vrow(x0, x1, yy, "Programs",
-           c.native ? "In a mode of their own where this TV shows it" : "All in this mode", chosen);
+           c.native ? "In a mode of their own where this TV shows it" : "All in this mode (a game may offer the others)", chosen);
       row_seg(x1, yy, l, 2, c.native, chosen);
       break;
     }
