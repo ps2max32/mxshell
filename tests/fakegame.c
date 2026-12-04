@@ -3,9 +3,10 @@
    what stays of the shell), waits a second and ends with the status its
    first argument gives (0 without). With a second argument "home" it runs
    for 30 s instead, a step each 20 ms in which the kernel may take the home
-   button (kernel version 25: the shell in front, this one paused), and with
-   "home=<n>" it presses it itself at step n and 4 s after (the kernel's
-   "@@PAD" test lines, a test kernel only). Before the first press it adds
+   button (kernel version 64: the shell, the front's manager, takes the
+   front; this one waits at its frame boundary), and with "home=<n>" it
+   presses it itself at step n and 4 s after (a press at its frame
+   boundary, as the kernel's test k102_homemgr makes one). Before the first press it adds
    a notification (kernel version 26), which the shell shows in front. With
    "trash" it fills all of GS memory with a pattern first (what a big game
    leaves behind for the shell); "trash=<MB>" also writes that much memory
@@ -89,16 +90,19 @@ int main(int argc, char **argv) {
       if (press >= 0 && n == press - 25)
         mx_printf("fakegame: notification %d\n",
                   mx_notify(MX_NOTIFY_PROGRAM, 0, "Saved", "A Home Test kept its progress on the memory card"));
-      if (press >= 0 && (n == press || n == press + 200))
-        mx_printf("@@PAD %x 300\n", MX_PAD_HOME);
       if (n % 100 == 0)
         mx_printf("fakegame: step %d\n", n);
-      /* what a frame boundary does: the pad read, then the home button */
+      /* what a frame boundary does: the pad read, then the home button;
+         a press of its own as the kernel's tests make one (k102_homemgr) */
       struct mx_pad_state ps;
       (void)mx__kernel->pad_read(0, &ps, 0);
       u32 pages = mx__kernel->home_wanted();
+      if (press >= 0 && (n == press || n == press + 200)) {
+        mx_printf("fakegame: home pressed at step %d\n", n);
+        pages = 1;
+      }
       if (pages)
-        mx__kernel->home_run(~0u, pages);
+        mx_printf("fakegame: back from home (%d)\n", mx__kernel->home_run(~0u, pages));
       mx_sleep_us(20000);
     }
     return st;

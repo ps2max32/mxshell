@@ -149,8 +149,12 @@ static void launch_draw(void) {
 
 /* The home button: the shell starts a game beside it (mx_proc_spawn) and
    waits for the kernel's event: its end, or the home button pressed in it,
-   which pauses it and brings the shell in front. The shell then shows the
-   game's hub: Resume (mx_proc_front) or Close (mx_proc_kill).
+   which comes to the shell as the front's manager (kernel version 64): the
+   game waits at its frame boundary, the shell takes the front
+   (mx_front_take) and shows the game's hub: Resume (mx_front_take of the
+   game) or Close (mx_proc_kill). After a game's end the front is free: the
+   shell claims it (mx_front_claim). Without the manager role (another
+   process has it) the kernel pauses the game and Resume is mx_proc_front.
    The kernel's events come to a port that a thread of the shell's own
    always receives on, in front or not: the kernel's message slots are few
    and shared, and the hints (a device, a notification, a controller) must
@@ -165,6 +169,7 @@ static volatile struct {
 } ev_kept[EV_KEEP];
 static volatile int ev_devices, ev_notes, ev_settings; /* hints */
 static int run_id;          /* the paused game's process */
+static int manager;         /* the shell decides who is in front (kernel version 64) */
 int run_game = -1;
 static char run_name[48], run_dir[32], run_root[12];
 #define AT_HOME (-1000)     /* game_wait: the home button, not an end */
@@ -209,10 +214,19 @@ static int game_wait(int id) {
       if (ev_kept[k].proc == id) {
         int home = ev_kept[k].home, status = ev_kept[k].status;
         ev_kept[k].proc = 0;
-        if (home)
+        if (home) {
+          /* the manager's (kernel version 64): the game waits at its frame
+             boundary until the shell takes the front; without the manager
+             role the kernel paused it and gave the front already */
+          if (manager)
+            mx_front_take(mx_proc_self());
           return AT_HOME;
+        }
         int st;
         mx_proc_wait(id, &st, 1);
+        /* with a manager the front is free after the game's end */
+        if (manager)
+          mx_front_claim();
         return status;
       }
     mx_sema_wait(ev_sema);
@@ -268,7 +282,7 @@ static void game_resume(void) {
   int id = run_id, g = run_game;
   mx_printf("mxshell: resume %s\n", run_name);
   shell_away();
-  if (mx_proc_front(id) < 0) {
+  if ((manager ? mx_front_take(id) : mx_proc_front(id)) < 0) {
     /* it is not there any more: its end is an event already, or lost */
     int st = 0;
     if (mx_proc_wait(id, &st, 1) != 1)
@@ -466,6 +480,10 @@ int main(int argc, char **argv) {
                        MX_EVENT_BIT(MX_EVENT_SETTING));
     ev_sema = mx_sema_create(0, 64);
     mx_thread_start(ev_thread, 0, ev_stack, sizeof ev_stack, mx_thread_prio(mx_thread_self()) - 1);
+    /* the front's manager (kernel version 64): the home button comes here,
+       and the shell gives and takes the front */
+    manager = mx_front_manager() == 0;
+    mx_printf("mxshell: %s the front's manager\n", manager ? "is" : "is not");
   }
 #ifdef MX_BIOS_CALLS
   if (argc <= 1)

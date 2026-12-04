@@ -217,12 +217,11 @@ media-shot:
 	echo "shot=$(MEDIA_FRAMES) $(MEDIA_ARGS)" > $(PS2MAX)/build/pcsx2-test/media.txt
 	PCSX2_RENDERER=sw $(RUNNER) $(PS2MAX)/build/pcsx2-test/media.elf 60
 
-# The home button on PCSX2 (kernel version 26): the shell (the MXOS build)
-# as the kernel's shell, a stand-in game that presses home twice (fakegame
-# "0 home=100", the kernel's "@@PAD" test lines): the paused game's hub,
-# Resume, Close (hometest). HOME_KERNEL: an emulator kernel built with
-# MODULE_DIR=host: (its shell host:MXSHELL.ELF) and the @@PAD test hook.
-HOME_KERNEL ?= $(PS2MAX)/build/apps/mxos-emuhost/mxkernel.elf
+# The home button on PCSX2 (kernel version 64): the shell (the MXOS build)
+# as the front's manager, a stand-in game that presses home twice (fakegame
+# "0 home=100"): the paused game's hub, Resume, Close (hometest).
+# HOME_KERNEL: the emulator kernel (apps/mxos: make emu).
+HOME_KERNEL ?= $(PS2MAX)/build/apps/mxos-emu/mxkernel.elf
 home-test: all fakegame
 	@test -n "$(RUNNER)" || { echo "make home-test: set RUNNER (see the Makefile)"; exit 2; }
 	@test -f $(HOME_KERNEL) || { echo "make home-test: no $(HOME_KERNEL)"; exit 2; }
