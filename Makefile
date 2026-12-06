@@ -49,17 +49,17 @@ $(MAXSDK_OUT)/libc/glue.c.o $(MAXSDK_OUT)/libmxc.a $(MAXSDK_OUT)/librt.a &: $(MX
 SCFLAGS   = $(filter-out -ffreestanding,$(CFLAGS)) -MMD -nostdlibinc -isystem $(PICOLIBC)/include \
             -I$(MXGL_INC) -ffast-math -cl-single-precision-constant
 
-SRCS = main draw surface font tile games home hub settings pads tray clock settings_store toast dither video overscan devlist dlc storeshelf downloads options
+SRCS = main draw surface font tile games home hub settings pads tray clock settings_store toast dither video overscan devlist dlc storeshelf queue options
 # zlib's inflate (libs/zlib), for the font atlases
 ZLIB   ?= $(PS2MAX)/libs/zlib
 ZSRCS   = inflate inftrees inffast zutil adler32 uncompr
-# Files and Media, pages of the shell (C6)
-PAGE_OBJS = $(OUT)/obj/page/files.o $(OUT)/obj/page/media.o
+# Files, a section of the shell, and its viewers
+PAGE_OBJS = $(OUT)/obj/page/files.o $(OUT)/obj/page/view.o
 OBJS = $(SRCS:%=$(OUT)/obj/%.o) $(OUT)/obj/font_bin.o $(ZSRCS:%=$(OUT)/obj/zlib/%.o) $(PAGE_OBJS)
 $(OUT)/obj/page/files.o: $(HERE)/files/files.c
 	@mkdir -p $(dir $@)
 	$(CC) $(SCFLAGS) -I$(HERE)/src -c $< -o $@
-$(OUT)/obj/page/media.o: $(HERE)/media/media.c
+$(OUT)/obj/page/view.o: $(HERE)/files/view.c
 	@mkdir -p $(dir $@)
 	$(CC) $(SCFLAGS) -I$(HERE)/src -c $< -o $@
 

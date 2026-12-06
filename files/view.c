@@ -1,23 +1,22 @@
-/* Media: a page of MXSHELL2 (its tile in Apps) for photos, videos and
-   music. The shell steps and draws it each frame (media_page_*).
-
-   Three kinds, L1 and R1 between them: Photos (JPEG, PNG: <mx/pic.h>),
-   Videos (MPEG-1 and -2, alone or in a program stream with LPCM or MP2
-   sound: <mx/movie.h>, on the IPU), Music (WAV, MP2: <mx/mp2.h>). Each
-   browses the devices' folders, showing the folders and the files of its
-   kind; the chosen file is opened full screen:
+/* Files' viewers (files.c opens them): photos, videos and music, the
+   file chosen in Files opened full screen, the folder's others of its kind
+   next to it:
      a photo   fitted to the screen, left and right to the folder's others
      a video   with its sound, a bar of where it is at a button; cross
                pauses, left and right jump 10 s
-     music     plays in a thread of its own (it goes on while you browse and
-               look at photos, the folder's next track after it), its
-               screen "Now playing" from any of them with START.
-   Pictures and video frames are libgl textures (CT16): a photo is scaled
-   down to fit 1024 x 1024 first, a video's picture is copied into its
-   texture each frame (mx_movie_raster).
+     music     plays in a thread of its own (it goes on while you browse in
+               Files, the folder's next track after it), its screen "Now
+               playing" from Files with START.
+   The kinds: Photos (JPEG, PNG: <mx/pic.h>), Videos (MPEG-1 and -2, alone
+   or in a program stream with LPCM or MP2 sound: <mx/movie.h>, on the
+   IPU), Music (WAV, MP2: <mx/mp2.h>). Pictures and video frames are libgl
+   textures (CT16): a photo is scaled down to fit 1024 x 1024 first, a
+   video's picture is copied into its texture each frame
+   (mx_movie_raster). Files' Selected pane shows the chosen file's picture
+   or what it is (view_preview_*).
 
-   Leaving the page stops the music and a video. MP3 (layer III) is listed
-   but not played. */
+   Leaving Files stops the music and a video. MP3 (layer III) is known but
+   not played. */
 #include <GL/gl.h>
 #include <mx/debug.h>
 #include <mx/dev.h>
@@ -41,24 +40,14 @@
 
 /* ---- the kinds ---- */
 enum { K_PHOTO, K_VIDEO, K_MUSIC, NKINDS };
-static const char *const kind_name[NKINDS] = {"Photos", "Videos", "Music"};
-static __attribute__((unused)) const char *const kind_key[NKINDS] = {"photo", "video", "music"};
 static const char *const kind_exts[NKINDS][6] = {
     {".jpg", ".jpeg", ".png", 0},
     {".mpg", ".mpeg", ".m2v", ".m1v", ".vob", 0},
     {".mp2", ".mpa", ".wav", ".mp3", 0},
 };
-static int kind = K_PHOTO;
 
-/* ---- the devices (as Files): the kernel's list, then the PC (host:) ---- */
-enum { ST_UNKNOWN, ST_LOOKING, ST_READY, ST_NONE };
-static struct {
-  char root[16], name[24];
-  int state, kind;
-} devs[PDEV_MAX];
-static int ndev;
-
-/* ---- the folder: its folders and the files of the kind ---- */
+/* ---- the viewer's folder: the files of the kind (a photo's others, the
+   music's queue) ---- */
 #define MAXE 512
 #define NAME 96
 struct ent {
@@ -67,14 +56,12 @@ struct ent {
   u8 dir;
 };
 static struct ent *ents;
-static int nents, sel, scroll, cdev = -1, listed_ok;
+static int nents;
 static char cwd[256];
-enum { P_DEVICES, P_LIST };
-static int pane = P_DEVICES, dsel = 2;
 
 /* what is on the screen */
-enum { V_BROWSE, V_PHOTO, V_VIDEO, V_MUSIC };
-static int view = V_BROWSE;
+enum { V_NONE, V_PHOTO, V_VIDEO, V_MUSIC };
+static int view = V_NONE;
 
 /* ---- small things ---- */
 static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -111,14 +98,6 @@ static void title_of(char *out, int n, const char *path) {
   if (dot && dot != out)
     *dot = 0;
 }
-static void fmt_size(char *o, int n, u32 b) {
-  if (b < 1024)
-    mx_snprintf(o, n, "%u B", b);
-  else if (b < (1u << 20))
-    mx_snprintf(o, n, "%u.%u KB", b >> 10, (b & 1023) * 10 >> 10);
-  else
-    mx_snprintf(o, n, "%u.%u MB", b >> 20, (b & 0xFFFFF) * 10 >> 20);
-}
 static void fmt_time(char *o, int n, u32 ms) {
   u32 s = ms / 1000;
   if (s >= 3600)
@@ -134,7 +113,7 @@ static int is_dir(const char *path) {
   return 1;
 }
 
-/* the entries of the folder: folders, and the files of the kind */
+/* the files of the kind in the folder */
 static int read_dir(const char *path, struct ent *e, int max, int k) {
   int fd = mx_fio_dopen(path), n = 0;
   if (fd < 0)
@@ -158,76 +137,16 @@ static int read_dir(const char *path, struct ent *e, int max, int k) {
       join(p, sizeof p, path, e[i].name);
       e[i].dir = (u8)is_dir(p);
     }
-    if (e[i].dir || of_kind(e[i].name, k))
+    if (!e[i].dir && of_kind(e[i].name, k))
       e[m++] = e[i];
   }
   return m;
 }
 
-static int ent_cmp(const void *a, const void *b) {
-  const struct ent *x = a, *y = b;
-  if (x->dir != y->dir)
-    return y->dir - x->dir;
-  return name_cmp(x->name, y->name);
-}
 
-static void preview_drop(void);
-static void list(const char *keep) {
-  nents = read_dir(cwd, ents, MAXE, kind);
-  listed_ok = nents >= 0;
-  if (nents < 0)
-    nents = 0;
-  qsort(ents, (size_t)nents, sizeof *ents, ent_cmp);
-  sel = scroll = 0;
-  for (int i = 0; keep && i < nents; i++)
-    if (!strcmp(ents[i].name, keep))
-      sel = i;
-  preview_drop();
-}
 
-static void open_dev(int d) {
-  cdev = d;
-  strcpy(cwd, devs[d].root);
-  /* the device's Media folder, or one of the kind's name in it */
-  char p[256];
-  join(p, sizeof p, devs[d].root, "Media");
-  if (is_dir(p)) {
-    strcpy(cwd, p);
-    join(p, sizeof p, cwd, kind_name[kind]);
-    if (is_dir(p))
-      strcpy(cwd, p);
-  }
-  list(0);
-  pane = P_LIST;
-}
-
-/* the folder of the kind next to this one (Media/Photos -> Media/Music) */
-static void kind_go(int k) {
-  if (k == kind)
-    return;
-  if (cdev >= 0) {
-    const char *b = base_name(cwd);
-    if (!name_cmp(b, kind_name[kind])) {
-      char p[256];
-      mx_snprintf(p, sizeof p, "%.*s%s", (int)(b - cwd), cwd, kind_name[k]);
-      if (is_dir(p))
-        strcpy(cwd, p);
-    }
-  }
-  kind = k;
-  if (cdev >= 0)
-    list(0);
-}
-
-/* ---- the pad ---- */
-static __attribute__((unused)) void read_pad(void) {
-  pad_pressed = pad_held = 0;
-  if (!pad_on)
-    return;
-  pad_pressed = mx_pad_pressed(0) | mx_pad_pressed(1);
-  pad_held = mx_pad_buttons(0) | mx_pad_buttons(1);
-  if (pad_pressed && toast_dismiss())
-    pad_pressed = 0;
+static int name_order(const void *a, const void *b) {
+  return name_cmp(((const struct ent *)a)->name, ((const struct ent *)b)->name);
 }
 
 /* ---- a picture as textures ----
@@ -683,27 +602,44 @@ static void music_step(void) {
 
 static int ipu_ready;
 
-/* ---- the preview of the chosen entry (16:9) ---- */
+/* ---- the preview of the file chosen in Files ---- */
 static struct image thumb;
-static char thumb_path[256], thumb_err[64], info[96];
+static char thumb_path[256], thumb_err[64], info[96], chosen[256];
+static int thumb_kind = -1;
 static u32 chosen_at;
 static void preview_drop(void) {
   image_free(&thumb);
   thumb_path[0] = thumb_err[0] = info[0] = 0;
-  chosen_at = ticks;
+  thumb_kind = -1;
 }
 static u32 mp2_len_ms(const char *path, u32 *kbps_out);
 
-/* once the choice has stayed a moment: its picture or what it is */
-static void preview_step(void) {
-  if (cdev < 0 || pane != P_LIST || !nents || ents[sel].dir || ticks - chosen_at < 12)
+/* the kind of a file (K_*), -1 for none of them */
+int view_kind(const char *name) {
+  for (int k = 0; k < NKINDS; k++)
+    if (of_kind(name, k))
+      return k;
+  return -1;
+}
+
+/* Files' chosen file (0: none or a folder): once the choice has stayed a
+   moment, its picture or what it is */
+void view_preview_step(const char *p) {
+  if (!p || view_kind(p) < 0) {
+    chosen[0] = 0;
+    if (thumb_path[0])
+      preview_drop();
     return;
-  char p[256];
-  join(p, sizeof p, cwd, ents[sel].name);
-  if (!strcmp(p, thumb_path))
+  }
+  if (strcmp(p, chosen)) {
+    mx_snprintf(chosen, sizeof chosen, "%s", p);
+    chosen_at = ticks;
+  }
+  if (ticks - chosen_at < 12 || !strcmp(p, thumb_path))
     return;
   preview_drop();
   strcpy(thumb_path, p);
+  int kind = thumb_kind = view_kind(p);
   if (kind == K_PHOTO) {
     const char *e = image_load(&thumb, p, 256);
     if (e)
@@ -783,12 +719,9 @@ static void photo_open(int i) {
   view = V_PHOTO;
 }
 static void photo_next(int d) {
-  for (int i = photo_at + d; i >= 0 && i < nents; i += d)
-    if (!ents[i].dir) {
-      sel = i;
-      photo_open(i);
-      return;
-    }
+  int i = photo_at + d;
+  if (i >= 0 && i < nents)
+    photo_open(i);
 }
 
 /* ---- the video player ---- */
@@ -804,7 +737,7 @@ static void video_close(void) {
   image_free(&mv_im);
   free(mv_px);
   mv_px = 0;
-  view = V_BROWSE;
+  view = V_NONE;
 }
 static void video_open(int i) {
   char p[256];
@@ -851,19 +784,8 @@ static void video_step(void) {
 }
 
 /* ---- drawing ---- */
-#define TOPY 112.0f
-#define BOTY 636.0f
-#define ROW 36.0f
 static int wide(void) { return SCR_W > 1100; }
-static float dev_w(void) { return wide() ? 250.0f : 214.0f; }
-static float list_x0(void) { return MARGIN + dev_w() + 20; }
-static float list_x1(void) { return wide() ? SCR_W - MARGIN - 320 : SCR_W - MARGIN; }
-static int list_rows(void) { return (int)((BOTY - TOPY - 66) / ROW); }
 
-static void folder_icon(float x, float y, u32 c) {
-  d_rect(x, y - 14, x + 8, y - 10, c, c);
-  d_rect(x, y - 10, x + 20, y + 2, c, c);
-}
 /* the kinds' icons, lines 2 units wide */
 static void kind_icon(int k, float x, float y, u32 c) {
   if (k == K_PHOTO) { /* a frame with a hill */
@@ -882,139 +804,35 @@ static void kind_icon(int k, float x, float y, u32 c) {
   }
 }
 
-static void draw_devices(void) {
-  float x0 = MARGIN, x1 = MARGIN + dev_w();
-  d_card(x0, TOPY, x1, BOTY, 18, C_GRAPHITE);
-  d_label(x0 + 20, TOPY + 34, "Devices", argb(C_FAINT, 1));
-  for (int d = 0; d < ndev; d++) {
-    float y = TOPY + 84 + d * 66;
-    int chosen = d == dsel, here = d == cdev;
-    if (chosen) {
-      float a = pane == P_DEVICES ? 0.09f : 0.04f;
-      d_highlight(x0 + 8, y - 32, x1 - 8, y + 26, 10, a, a * 0.5f, pane == P_DEVICES ? 0.6f : 0);
-    }
-    d_text(FONT_BODY, x0 + 20, y - 4, devs[d].name, argb(here || chosen ? C_WHITE : C_DIM, 1));
-    static const char *const st[] = {"Not looked at yet", "Looking", "", "Not found"};
-    d_text(FONT_SMALL, x0 + 20, y + 18, devs[d].state == ST_READY ? devs[d].root : st[devs[d].state],
-           argb(devs[d].state == ST_NONE ? C_WARN : C_FAINT, 1));
-    if (here)
-      d_rect(x0 + 8, y - 22, x0 + 11, y + 16, argb(C_LAMP, 1), argb(C_LAMP, 1));
-  }
-}
-
-static void draw_list(void) {
-  float x0 = list_x0(), x1 = list_x1();
-  d_card(x0, TOPY, x1, BOTY, 18, C_GRAPHITE);
-  if (cdev < 0) {
-    d_text(FONT_BODY, x0 + 24, TOPY + 60, "Choose a device", argb(C_DIM, 1));
-    d_text(FONT_SMALL, x0 + 24, TOPY + 90, "Up and down, then " SYM_CROSS, argb(C_FAINT, 1));
-    return;
-  }
-  d_label(x0 + 24, TOPY + 34, kind_name[kind], argb(C_FAINT, 1));
-  if (!listed_ok) {
-    d_text(FONT_BODY, x0 + 24, TOPY + 90, "This folder does not open", argb(C_WARN, 1));
-    return;
-  }
-  if (!nents) {
-    char m[64];
-    mx_snprintf(m, sizeof m, "No %s here", kind == K_MUSIC ? "music" : kind == K_PHOTO ? "photos" : "videos");
-    d_text(FONT_BODY, x0 + 24, TOPY + 90, m, argb(C_DIM, 1));
-    return;
-  }
-  int rows = list_rows();
-  if (sel < scroll)
-    scroll = sel;
-  if (sel >= scroll + rows)
-    scroll = sel - rows + 1;
-  int files = 0;
-  for (int i = 0; i < nents; i++)
-    files += !ents[i].dir;
-  for (int r = 0; r < rows && scroll + r < nents; r++) {
-    int i = scroll + r;
-    const struct ent *e = &ents[i];
-    float y = TOPY + 76 + r * ROW;
-    if (i == sel) {
-      float a = pane == P_LIST ? 0.09f : 0.04f;
-      d_highlight(x0 + 8, y - 25, x1 - 8, y + 11, 8, a, a * 0.5f, pane == P_LIST ? 0.6f : 0);
-    }
-    char p[256];
-    join(p, sizeof p, cwd, e->name);
-    int playing = kind == K_MUSIC && mu.state && !strcmp(p, mu.path);
-    u32 ic = playing ? C_LAMP : i == sel ? C_DIM : C_FAINT;
-    if (e->dir)
-      folder_icon(x0 + 26, y - 1, argb(ic, 1));
-    else
-      kind_icon(kind, x0 + 24, y, argb(ic, 1));
-    char sz[16] = "", t[NAME];
-    if (!e->dir)
-      fmt_size(sz, sizeof sz, e->size);
-    float sw = d_text_w(FONT_SMALL, sz);
-    if (e->dir)
-      mx_snprintf(t, sizeof t, "%s", e->name);
-    else
-      title_of(t, sizeof t, e->name);
-    int mute = !e->dir && ends_with(e->name, ".mp3");
-    d_text_fit(FONT_BODY, FONT_SMALL, x0 + 56, y, x1 - x0 - 100 - sw, t,
-               argb(playing ? C_LAMP : mute ? C_FAINT : i == sel ? C_WHITE : C_DIM, 1));
-    d_text(FONT_SMALL, x1 - 24 - sw, y, sz, argb(C_FAINT, 1));
-  }
-  char m[48];
-  mx_snprintf(m, sizeof m, "%d %s", files, kind == K_MUSIC ? (files == 1 ? "track" : "tracks")
-                                           : kind == K_PHOTO ? (files == 1 ? "photo" : "photos")
-                                                             : (files == 1 ? "video" : "videos"));
-  d_text(FONT_SMALL, x0 + 24, BOTY - 20, m, argb(C_FAINT, 1));
-  if (nents > rows) {
-    float h = BOTY - TOPY - 120, t = TOPY + 52 + h * scroll / nents, b = t + h * rows / nents;
-    d_rect(x1 - 6, t, x1 - 4, b, argb(C_WHITE, 0.25f), argb(C_WHITE, 0.25f));
-  }
-}
-
-static void draw_preview(void) {
-  if (!wide())
-    return;
-  float x0 = SCR_W - MARGIN - 300, x1 = SCR_W - MARGIN;
-  d_card(x0, TOPY, x1, BOTY, 18, C_GRAPHITE);
-  d_label(x0 + 20, TOPY + 34, "Selected", argb(C_FAINT, 1));
-  if (cdev < 0 || pane != P_LIST || !nents)
-    return;
-  const struct ent *e = &ents[sel];
-  char t[NAME];
-  if (e->dir)
-    mx_snprintf(t, sizeof t, "%s", e->name);
-  else
-    title_of(t, sizeof t, e->name);
-  float y = TOPY + 70;
-  /* the picture: a photo's own, else the kind's mark on a slab */
-  float bw = x1 - x0 - 40, bh = 200;
-  if (thumb.nx) {
+/* Files' Selected pane, from y between x0 and x1: the chosen file's
+   picture (a photo's own, else its kind's mark) and what it is; returns
+   the y under it, or y when the file is none of the kinds */
+float view_preview_draw(float x0, float y, float x1) {
+  if (!chosen[0])
+    return y;
+  float bw = x1 - x0, bh = bw * 0.62f;
+  if (thumb.nx && thumb_kind == K_PHOTO) {
     float w, h;
     fit(thumb.w, thumb.h, bw, bh, &w, &h);
-    float px = x0 + 20 + (bw - w) / 2, py = y + (bh - h) / 2;
+    float px = x0 + (bw - w) / 2, py = y + (bh - h) / 2;
     d_image(&thumb, px, py, px + w, py + h, 1);
   } else {
-    surface_draw(&(struct surface){.x0 = x0 + 20, .y0 = y, .x1 = x1 - 20, .y1 = y + bh, .r = 10, .fill = C_SLAB,
+    surface_draw(&(struct surface){.x0 = x0, .y0 = y, .x1 = x1, .y1 = y + bh, .r = 10, .fill = C_SLAB,
                                    .glass = -1, .a = 1, .grad = 1, .fill_b = C_DEEP, .fa = 1, .fa_b = 1});
-    float cx = (x0 + x1) / 2;
-    if (e->dir)
-      folder_icon(cx - 10, y + bh / 2 + 6, argb(C_FAINT, 1));
-    else
-      kind_icon(kind, cx - 10, y + bh / 2 + 8, argb(C_FAINT, 1));
+    kind_icon(view_kind(chosen), (x0 + x1) / 2 - 10, y + bh / 2 + 8, argb(C_FAINT, 1));
   }
-  y += bh + 40;
-  d_text_fit(FONT_BODY, FONT_SMALL, x0 + 20, y, x1 - x0 - 40, t, argb(C_WHITE, 1));
-  y += 28;
-  if (e->dir)
-    d_text(FONT_SMALL, x0 + 20, y, "Folder", argb(C_FAINT, 1));
+  y += bh + 30;
+  if (strcmp(chosen, thumb_path))
+    d_text(FONT_SMALL, x0, y, "Looking", argb(C_FAINT, 1));
   else if (thumb_err[0])
-    d_text_fit(FONT_SMALL, FONT_SMALL, x0 + 20, y, x1 - x0 - 40, thumb_err, argb(C_WARN, 1));
+    d_text_fit(FONT_SMALL, FONT_LABEL, x0, y, x1 - x0, thumb_err, argb(C_WARN, 1));
   else if (info[0])
-    d_text_fit(FONT_SMALL, FONT_SMALL, x0 + 20, y, x1 - x0 - 40, info, argb(C_DIM, 1));
-  else
-    d_text(FONT_SMALL, x0 + 20, y, "Looking", argb(C_FAINT, 1));
+    d_text_fit(FONT_SMALL, FONT_LABEL, x0, y, x1 - x0, info, argb(C_DIM, 1));
+  return y + 10;
 }
 
 /* the line of the track playing, along the bottom left (when one plays) */
-static void draw_now_line(void) {
+void view_now_line(void) {
   if (!mu.state || view == V_MUSIC)
     return;
   char t[NAME], a[16], b[16], m[NAME + 40];
@@ -1024,37 +842,6 @@ static void draw_now_line(void) {
   float x = MARGIN, y = 680;
   kind_icon(K_MUSIC, x, y - 2, argb(C_LAMP, 1));
   d_text_fit(FONT_SMALL, FONT_SMALL, x + 30, y, SCR_W * 0.42f, m, argb(C_DIM, 1));
-}
-
-static void kind_tabs(float x, float y) {
-  for (int k = 0; k < NKINDS; k++) {
-    int on = k == kind;
-    float w = d_text_w(FONT_BUTTON, kind_name[k]);
-    d_text(FONT_BUTTON, x, y, kind_name[k], argb(on ? C_WHITE : C_FAINT, 1));
-    if (on)
-      d_glow(x + w / 2, y + 16, 5, 3, argb(C_LAMP, 1));
-    x += w + 30;
-  }
-}
-
-static void draw_browse(void) {
-  room_begin(-1);
-  room_light(MARGIN + 160, 140, 520, 320, 0.05f);
-  d_begin_2d();
-  room_draw();
-  float x = d_text(FONT_TITLE, MARGIN - 2, 80, "Media", argb(C_WHITE, 1));
-  kind_tabs(x + 34, 78);
-  if (cdev >= 0 && wide())
-    d_text_fit(FONT_SMALL, FONT_SMALL, SCR_W - MARGIN - 300, 78, 300, cwd, argb(C_FAINT, 1));
-  draw_devices();
-  draw_list();
-  draw_preview();
-  draw_now_line();
-  static const char *const h_dev[] = {SYM_CROSS, "Open", "L1", "Kind", "R1", "Kind", SYM_CIRCLE, "Close", 0};
-  const char *act = nents && ents[sel].dir ? "Open" : kind == K_PHOTO ? "View" : "Play";
-  const char *h_list[] = {SYM_CROSS, act, "L1", "Kind", "R1", "Kind", SYM_CIRCLE, "Up", 0};
-  const char *h_listm[] = {SYM_CROSS, act, "START", "Now playing", "L1", "Kind", "R1", "Kind", SYM_CIRCLE, "Up", 0};
-  hints_draw(pane == P_DEVICES ? h_dev : mu.state ? h_listm : h_list);
 }
 
 /* full screen: the ink and a soft light, no room */
@@ -1151,8 +938,6 @@ static void draw_music(void) {
   room_light(SCR_W * 0.3f, 300, 600, 380, 0.07f);
   d_begin_2d();
   room_draw();
-  float x = d_text(FONT_TITLE, MARGIN - 2, 80, "Media", argb(C_WHITE, 1));
-  kind_tabs(x + 34, 78);
   /* the slab of the record: the kind's mark, lit */
   float sx = MARGIN, sy = 150, ss = wide() ? 300 : 240;
   d_card(sx, sy, sx + ss, sy + ss, 18, C_SLAB);
@@ -1208,177 +993,14 @@ static void draw_music(void) {
   hints_draw(mu.state == 1 ? hint : hint_p);
 }
 
-/* what Media draws (the shell's page draws it in the shell's frame) */
+/* what the viewer draws (Files draws it in the shell's frame) */
 static void draw(void) {
   switch (view) {
   case V_PHOTO: draw_photo(); break;
   case V_VIDEO: draw_video(); break;
   case V_MUSIC: draw_music(); break;
-  default: draw_browse(); break;
+  default: break;
   }
-}
-
-static __attribute__((unused)) void frame(void) {
-  glClearColor((C_INK >> 16 & 255) / 255.0f, (C_INK >> 8 & 255) / 255.0f, (C_INK & 255) / 255.0f, 1);
-  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-  draw();
-  d_begin_2d();
-  toast_draw();
-  mxgl_end_frame();
-  mxgl_frame_done();
-}
-
-/* ---- the devices (as Files) ---- */
-static void video_close(void);
-static void music_stop(void);
-static u32 devs_gen = ~0u;
-static void devs_refresh(void) {
-  if (pdevs_gen() == devs_gen && ndev)
-    return;
-  devs_gen = pdevs_gen();
-  char was[16] = "";
-  int host_state = ST_UNKNOWN;
-  if (cdev >= 0)
-    strcpy(was, devs[cdev].root);
-  for (int d = 0; d < ndev; d++)
-    if (devs[d].kind == MX_DEV_HOST)
-      host_state = devs[d].state;
-  struct pdev p[PDEV_MAX];
-  int n = pdevs_read(p, PDEV_MAX - 1, 0);
-  ndev = 0;
-  for (int i = 0; i < n; i++, ndev++) {
-    mx_snprintf(devs[ndev].root, sizeof devs[ndev].root, "%s/", p[i].root);
-    mx_snprintf(devs[ndev].name, sizeof devs[ndev].name, "%s", pdev_name(&p[i]));
-    devs[ndev].state = ST_READY, devs[ndev].kind = p[i].kind;
-  }
-  strcpy(devs[ndev].root, "host:/"), strcpy(devs[ndev].name, "PC (host)");
-  devs[ndev].state = host_state, devs[ndev++].kind = MX_DEV_HOST;
-  cdev = -1;
-  for (int d = 0; d < ndev; d++)
-    if (!strcmp(devs[d].root, was))
-      cdev = d;
-  /* the device open went: what played from it stops */
-  if (was[0] && cdev < 0) {
-    if (view == V_VIDEO)
-      video_close();
-    if (mu.state && !strncmp(mu.path, was, strlen(was)))
-      music_stop();
-    view = V_BROWSE;
-    toast(N_DEVICE, "Removed", was, 0);
-    pane = P_DEVICES, nents = 0, cwd[0] = 0;
-  }
-  if (dsel >= ndev)
-    dsel = ndev - 1;
-}
-
-/* the PC: looked at when chosen */
-static void look_step(void) {
-  for (int d = 0; d < ndev; d++)
-    if (devs[d].state == ST_LOOKING) {
-      int fd = mx_fio_dopen(devs[d].root);
-      if (fd >= 0)
-        mx_fio_dclose(fd);
-      devs[d].state = fd >= 0 ? ST_READY : ST_NONE;
-    }
-}
-
-/* the chosen entry opened: a folder, or the file in its view */
-static void open_entry(void) {
-  if (!nents)
-    return;
-  if (ents[sel].dir) {
-    char p[256];
-    join(p, sizeof p, cwd, ents[sel].name);
-    if (strlen(p) < sizeof cwd - 2) {
-      strcpy(cwd, p);
-      list(0);
-    }
-    return;
-  }
-  if (kind == K_PHOTO)
-    photo_open(sel);
-  else if (kind == K_VIDEO)
-    video_open(sel);
-  else {
-    if (ends_with(ents[sel].name, ".mp3")) {
-      char t[NAME];
-      title_of(t, sizeof t, ents[sel].name);
-      toast(N_WARN, "MP3 does not play yet", t, 0);
-      return;
-    }
-    music_play_folder(sel);
-    if (mu.state)
-      view = V_MUSIC;
-  }
-}
-
-static void up_folder(void) {
-  if (!strcmp(cwd, devs[cdev].root)) {
-    pane = P_DEVICES, dsel = cdev;
-    return;
-  }
-  char was[NAME];
-  int l = (int)strlen(cwd);
-  while (l > 0 && cwd[l - 1] == '/')
-    cwd[--l] = 0;
-  strncpy(was, base_name(cwd), NAME - 1), was[NAME - 1] = 0;
-  char *s = cwd + strlen(cwd);
-  while (s > cwd && s[-1] != '/')
-    s--;
-  *s = 0;
-  if (!strchr(cwd, '/'))
-    strcpy(cwd, devs[cdev].root);
-  list(was);
-}
-
-static void browse_input(void) {
-  u32 p = pad_pressed;
-  if (p & MX_PAD_L1)
-    kind_go((kind + NKINDS - 1) % NKINDS);
-  if (p & MX_PAD_R1)
-    kind_go((kind + 1) % NKINDS);
-  if (p & MX_PAD_START && mu.state)
-    view = V_MUSIC;
-  if (pane == P_DEVICES) {
-    if (p & MX_PAD_UP && dsel > 0)
-      dsel--;
-    if (p & MX_PAD_DOWN && dsel + 1 < ndev)
-      dsel++;
-    if (p & (MX_PAD_CROSS | MX_PAD_RIGHT)) {
-      if (devs[dsel].state == ST_READY)
-        open_dev(dsel);
-      else if (devs[dsel].state != ST_LOOKING) {
-        devs[dsel].state = ST_LOOKING;
-        while (devs[dsel].state == ST_LOOKING) {
-          look_step();
-          if (devs[dsel].state == ST_LOOKING)
-            mx_sleep_us(250000);
-        }
-        if (devs[dsel].state == ST_READY)
-          open_dev(dsel);
-        else
-          toast(N_WARN, devs[dsel].name, "Not found", 0);
-      }
-    }
-    if (p & MX_PAD_CIRCLE) {
-      media_leave();
-    }
-    return;
-  }
-  int rows = list_rows(), was = sel;
-  if (p & MX_PAD_UP && sel > 0)
-    sel--;
-  if (p & MX_PAD_DOWN && sel + 1 < nents)
-    sel++;
-  if (p & MX_PAD_LEFT)
-    pane = P_DEVICES, dsel = cdev;
-  (void)rows;
-  if (sel != was)
-    chosen_at = ticks;
-  if (p & MX_PAD_CROSS)
-    open_entry();
-  else if (p & MX_PAD_CIRCLE)
-    up_folder();
 }
 
 static void photo_input(void) {
@@ -1392,7 +1014,7 @@ static void photo_input(void) {
     view = V_MUSIC;
   if (pad_pressed & MX_PAD_CIRCLE) {
     image_free(&photo);
-    view = V_BROWSE;
+    view = V_NONE;
   }
 }
 
@@ -1438,37 +1060,66 @@ static void music_input(void) {
   if (pad_pressed & MX_PAD_SQUARE)
     music_stop();
   if (pad_pressed & MX_PAD_CIRCLE)
-    view = V_BROWSE;
+    view = V_NONE;
 }
 
 
-/* ---- Media as a page of the shell (PLAN.md C6): opened from its tile,
-   a step and a draw each of the shell's frames; leaving it (circle at the
-   devices) stops the music and a video, as the app's end did ---- */
-void media_page_open(void) {
+/* ---- for Files ---- */
+
+/* file name in folder dir opened in its viewer (the music: played, its
+   screen shown): 1, or 0 when it is none of the kinds (or not opened) */
+int view_open(const char *dir, const char *name) {
+  int k = view_kind(name);
+  if (k < 0)
+    return 0;
   if (!ents && !(ents = malloc(MAXE * sizeof *ents))) {
-    toast(N_WARN, "Media", "Not enough memory", 0);
-    return;
+    toast(N_WARN, "Files", "Not enough memory", 0);
+    return 0;
   }
-  view = V_BROWSE;
-  devs_refresh();
-  screen = SCR_MEDIA;
+  if (k == K_MUSIC && ends_with(name, ".mp3")) {
+    char t[NAME];
+    title_of(t, sizeof t, name);
+    toast(N_WARN, "MP3 does not play yet", t, 0);
+    return 1;
+  }
+  /* the folder's files of the kind, this one among them */
+  mx_snprintf(cwd, sizeof cwd, "%s", dir);
+  nents = read_dir(cwd, ents, MAXE, k);
+  if (nents < 0)
+    nents = 0;
+  qsort(ents, (size_t)nents, sizeof *ents, name_order);
+  int at = -1;
+  for (int i = 0; i < nents; i++)
+    if (!strcmp(ents[i].name, name))
+      at = i;
+  if (at < 0)
+    return 0;
+  if (k == K_PHOTO)
+    photo_open(at);
+  else if (k == K_VIDEO)
+    video_open(at);
+  else {
+    music_play_folder(at);
+    if (mu.state)
+      view = V_MUSIC;
+  }
+  return 1;
 }
 
-void media_leave(void) {
-  if (view == V_VIDEO)
-    video_close();
-  music_stop();
-  view = V_BROWSE;
-  screen = SCR_HOME;
+/* a viewer on the screen (Files steps and draws it then) */
+int view_on(void) { return view != V_NONE; }
+
+/* START in Files: the music's screen, while music plays */
+void view_music_show(void) {
+  if (mu.state)
+    view = V_MUSIC;
 }
 
-void media_page_step(void) {
-  if (ticks % 15 == 0)
-    devs_refresh(), look_step();
+/* each of Files' frames: the music's next track; with a viewer on the
+   screen its buttons and the video's next picture */
+void view_step(void) {
   music_step();
   switch (view) {
-  case V_BROWSE: browse_input(), preview_step(); break;
   case V_PHOTO: photo_input(); break;
   case V_VIDEO: video_input(); break;
   case V_MUSIC: music_input(); break;
@@ -1477,5 +1128,29 @@ void media_page_step(void) {
     video_step();
 }
 
-void media_page_draw(void) { draw(); }
-int media_animating(void) { return view == V_VIDEO || view == V_MUSIC; }
+void view_draw(void) { draw(); }
+
+/* leaving Files: the music and a video stop */
+void view_stop(void) {
+  if (view == V_VIDEO)
+    video_close();
+  image_free(&photo);
+  music_stop();
+  view = V_NONE;
+}
+
+/* a device gone: what played from it stops */
+void view_device_gone(const char *root) {
+  if (view == V_VIDEO && !strncmp(cwd, root, strlen(root)))
+    video_close();
+  if (view == V_PHOTO && !strncmp(cwd, root, strlen(root)))
+    image_free(&photo), view = V_NONE;
+  if (mu.state && !strncmp(mu.path, root, strlen(root))) {
+    music_stop();
+    if (view == V_MUSIC)
+      view = V_NONE;
+  }
+}
+
+/* frames while a video plays or the music's screen shows its progress */
+int view_animating(void) { return view == V_VIDEO || view == V_MUSIC || mu.state == 1; }

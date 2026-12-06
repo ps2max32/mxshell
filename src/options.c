@@ -314,7 +314,7 @@ void options_draw(void) {
       float pct;
       const char *st = store_job_state(gm->dir, &pct);
       mx_snprintf(l, sizeof l, "Update to %s", gm->upd_version);
-      prow(x0, x1, y + 20 + row, l, st ? st : SYM_CROSS "  Into Downloads", on && orow == 1, !st);
+      prow(x0, x1, y + 20 + row, l, st ? st : SYM_CROSS "  Into the queue", on && orow == 1, !st);
     }
     row_note(x0, y + 20 + row * (1 + gm->upd) + 10, "Looked for every 6 hours and when the network comes up.");
     break;
@@ -474,7 +474,7 @@ void options_input(void) {
       } else if (act) {
         char why[60];
         if (dlc_add(vdata[orow], DL_W_DATA, 0, why, sizeof why) > 0) {
-          toast(N_INFO, vers[orow].name, "In Downloads", 0);
+          toast(N_INFO, vers[orow].name, "In the queue", 0);
           store_poll_now();
         } else
           toast(N_WARN, vers[orow].name, why, 0);

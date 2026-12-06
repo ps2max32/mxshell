@@ -32,7 +32,7 @@ static int game_on;
 static void conv_step(void);
 static int ix_known;
 static u32 queue_at, ended_seq = ~0u;
-static int watching; /* the Downloads page or the quick menu open: the queue more often */
+static int watching; /* Settings' Queue open: the queue more often */
 
 static char *file_read(const char *path, u32 max, u32 *n) {
   int fd = mx_fio_open(path, MX_FIO_RDONLY);
@@ -313,7 +313,7 @@ int store_install(int g) {
     toast(N_WARN, games[g].title, why, 0);
     return -1;
   }
-  toast(N_INFO, games[g].title, "In Downloads", 0);
+  toast(N_INFO, games[g].title, "In the queue", 0);
   queue_at = 0; /* the queue at the next frame */
   memset(&queue, 0, sizeof queue);
   return 0;
@@ -389,7 +389,7 @@ int store_update(int g) {
     toast(N_WARN, games[g].title, why, 0);
     return -1;
   }
-  toast(N_INFO, games[g].title, "Its update is in Downloads", 0);
+  toast(N_INFO, games[g].title, "Its update is in the queue", 0);
   queue_at = 0;
   return 0;
 }
@@ -402,7 +402,7 @@ int store_cancel(const char *id) {
       if (r < 0)
         toast(N_WARN, store_title(id), why, 0);
       else
-        toast(N_INFO, store_title(id), "Taken out of Downloads", 0);
+        toast(N_INFO, store_title(id), "Taken out of the queue", 0);
       queue_at = 0;
       return r;
     }
@@ -478,7 +478,7 @@ int store_shell_update(void) {
     toast(N_WARN, "MXSHELL", why, 0);
     return -1;
   }
-  toast(N_INFO, "MXSHELL", "In Downloads: used from the next start", 0);
+  toast(N_INFO, "MXSHELL", "In the queue: used from the next start", 0);
   queue_at = 0;
   return 0;
 }

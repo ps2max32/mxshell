@@ -178,36 +178,6 @@ void games_search(void) {
 }
 
 /* the devices again (the memory cards hold no games), the games forgotten */
-/* the shell's own pages on the Apps shelf (C6): Files and Media */
-static void builtins_add(struct game *gs, int *devs, int *n) {
-  static const struct {
-    const char *dir, *title, *type, *desc;
-    u8 bi, order;
-  } b[] = {
-      {"downloads", "Downloads", "App",
-       "What the store installs, updates and converts: the queue, the one running and how far, the ones that "
-       "ended. Square pauses the queue, triangle cancels a job.",
-       BI_DOWNLOADS, 1},
-      {"media", "Media", "Media",
-       "Photos (JPEG, PNG), videos (MPEG-1 and -2 with their sound, on the IPU) and music (WAV, MP2) from the "
-       "memory cards, the USB drive, the hard disk and the host. L1 and R1 between them.",
-       BI_MEDIA, 2},
-      {"files", "Files", "App",
-       "The files of the memory cards, the USB drive, the hard disk and the host: copy, move, rename, delete, "
-       "new folders.",
-       BI_FILES, 3},
-  };
-  for (u32 i = 0; i < sizeof b / sizeof b[0]; i++) {
-    struct game g;
-    memset(&g, 0, sizeof g);
-    set(g.dir, sizeof g.dir, b[i].dir), set(g.title, sizeof g.title, b[i].title);
-    set(g.type, sizeof g.type, b[i].type), set(g.desc, sizeof g.desc, b[i].desc);
-    set(g.year, sizeof g.year, "2026");
-    g.sec = SEC_APPS, g.builtin = b[i].bi, g.order = b[i].order;
-    add_to(gs, devs, n, &g, 0);
-  }
-}
-
 void games_restart(void) {
   step_dev = 0;
   /* the shelf has games: it stays until the new list is there */
@@ -229,10 +199,6 @@ void games_restart(void) {
   for (int i = 0; i < n; i++)
     if (all[i].kind != MX_DEV_MC)
       gd[*ng] = all[i], gg[(*ng)++] = 0;
-  if (staged)
-    builtins_add(st_games, st_dev, &st_n);
-  else
-    builtins_add(games, game_dev, &ngames);
 }
 
 /* the new list in place of the shown one; the focus on the same game */

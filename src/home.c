@@ -19,7 +19,7 @@ static int focus;
 static struct spring fpos, shift;
 
 int home_sec;
-const char *const sec_name[NSECS] = {"Games", "Apps", "Settings"};
+const char *const sec_name[NSECS] = {"Games", "Apps", "Files", "Settings"};
 static int focus_of[NSECS];
 
 /* the row of the section: the programs that name it, installed, and last
@@ -89,8 +89,12 @@ static void section_go(int d) {
   int s = home_sec + d;
   if (s < 0 || s >= NSECS)
     return;
+  /* Files and Settings are screens of their own, the last sections */
+  if (s == SEC_FILES) {
+    files_page_open();
+    return;
+  }
   if (s == SEC_SETTINGS) {
-    /* Settings is its own screen, the last section */
     settings_enter();
     return;
   }
@@ -173,11 +177,6 @@ static void caption(float x) {
     title = gm->title;
     mx_snprintf(meta, sizeof meta, "%s%s%s%s%s", gm->year, gm->year[0] ? DOT : "", gm->type,
                 gm->type[0] ? DOT : "", where);
-    if (gm->builtin == BI_DOWNLOADS) {
-      store_watch();
-      downloads_summary(meta, sizeof meta);
-    } else if (gm->builtin)
-      mx_snprintf(meta, sizeof meta, "%s" DOT "part of the shell", gm->type);
     act = kick;
     if (g == run_game)
       kick = "Paused", act = "Resume";

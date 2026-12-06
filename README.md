@@ -6,8 +6,8 @@ What is decided, what the OS still lacks and the order of the work: [PLAN.md](PL
 
 What it does now (PLAN.md, phases A and C):
 
-- **Home**: sections, L1 and R1 go through them: Games, Apps and Settings.
-  Each is a shelf, the lit tile with its caption; covers from `cover.t8`, else a tile with the
+- **Home**: sections, L1 and R1 go through them: Games, Apps, Files and Settings.
+  Games and Apps are shelves, the lit tile with its caption; covers from `cover.t8`, else a tile with the
   title. The light follows the focus. A program's `game.ini` names its section with
   `section=apps` (without it: Games; `emulation` is shown in Apps until it has a section of its own), its place with `order=<n>`
   (by it first, 0 without, then by title); `elf=../<dir>/<file>` names a program in another
@@ -17,7 +17,7 @@ What it does now (PLAN.md, phases A and C):
   plays (or installs one of the store's), square updates, cancels its job or closes it when
   paused, triangle opens its **Options** (`src/options.c`): Data (which data version it
   plays), Version (keep it up to
-  date, `store.<id>.auto`; an update into Downloads), Converted data (what `converted=` names:
+  date, `store.<id>.auto`; an update into the queue), Converted data (what `converted=` names:
   its size, removed), Delete (through the downloader: the files the store put there; what the game wrote itself stays; a program put there
   by hand: its folder).
 - **Data versions** (`versions=<name>:<file>:<word>,...` in `game.ini`, maxsdk `docs/mx-os.md`
@@ -25,16 +25,17 @@ What it does now (PLAN.md, phases A and C):
   directory opens; `{version}` in `args=` and `setup_args=` is the chosen one's word. With two or
   more there and none chosen, Play asks which (left and right, cross plays it) and writes
   `<game>/.version`; Options > Data switches it.
-- **Starting a game** (cross): a short way out (0.35 s, nothing moves, no progress shown: the
-  kernel's loading has none to show): all but the lit tile goes dark, then the tile; then the shell
-  gives back its covers and beam racing's memory.
+- **Starting a game** (cross, on Home or the game's page): the page fades to black in 0.3 s
+  (no progress is shown: the kernel's loading has none to show), the display goes off and the
+  shell gives back its covers and beam racing's memory; the display is the game's from its own
+  set-up.
   The game starts beside the shell (`mx_proc_spawn_in`) and gets the front; the shell is the
   front's manager (kernel version 64): the home button in the game comes to it, the game waits
-  at its frame boundary, and the shell takes the front and shows **the game's page** (cross
+  at its frame boundary, and the shell takes the front and shows **the game's page** at once (cross
   Resume, square Close, triangle Options); home again goes back into the game. Starting another
   game closes the paused one first. Back from the game the shelf comes out of the dark; a game that ended with
   a status other than 0 leaves a notification (a crash is the kernel's).
-- **Settings** (the last section, its own screen: the pages in a list, L1 back to Apps): Video (kernel version 31, the system's
+- **Settings** (the last section, its own screen: the pages in a list, L1 back to Files): Video (kernel version 31, the system's
   settings of `<mx/screen.h>`: the mode as four cards, 1080 (60i, 50i, 24p, 25p, 30p), 720p (60, 50),
   480p/576p and 480i/576i/240p/288p, and under it the standard (720p50, 1080i50 and the 1080p modes
   have the kernel's own timing: not on PCSX2, and new on TVs, so their trial matters; 240p and 288p
@@ -50,6 +51,8 @@ What it does now (PLAN.md, phases A and C):
   cross on one: ready to remove; the system folder (kernel version 47: a drive with a PS2MAX
   folder, cross keeps it as `system.root` with `shell.path` `MXSHELL/MXSHELL.ELF`, from the next
   start); where MXOS's swap file is (`<device>/PS2MAX/SWAP.SWP`), or none; games from the PC),
+  Queue (`src/queue.c`: what the store's downloader does, Now, Waiting, Done; triangle cancels,
+  square pauses, L2/R2 move, cross the game's page),
   Controllers (kernel version 28, `src/pads.c`: the pads connected, each with its player, kind,
   link, battery and light bar, cross opens its own page (state, light bar colour, motors,
   disconnect, forget); under them what is for all controllers: pairing over Bluetooth, the light
@@ -59,20 +62,21 @@ What it does now (PLAN.md, phases A and C):
   in the top bar when the time is known: not on PCSX2),
   System (the shell's version and its update, the kernel's version, `SERVICES.CFG`, Updates:
   look now, and the store's state).
-- **Files** (`files/files.c`, a page of the shell, its tile in Apps): the devices the kernel
-  lists and the PC (host:); select (square), and from the actions (triangle) copy, cut, paste,
-  rename, delete, a new folder, select all; names from an on-screen keyboard; long jobs with
-  their progress, circle stops them. Until mxio can say what a directory entry is, rename and
-  give free space, a folder is what opens as one, rename and move are a copy and a delete, and
-  no free space is shown. Cross on an ELF starts it as a game is started, back in Files after.
-- **Media** (`media/media.c`, a page of the shell, its tile in Apps): a device's
-  `Media/<kind>` folder first, any folder from there, L1 and R1 between the kinds, a preview
-  of the chosen file at 16:9. Photos (JPEG, PNG; not progressive JPEG) full screen, scaled down
-  to fit 9 tiles of 256 x 256; L1/R1 the folder's others. Videos (MPEG-1/2 with LPCM or MP2
-  sound, `<mx/movie.h>` on the IPU, up to 768 x 768) with a bar of where it is: cross pauses,
-  L1/R1 10 s back or on. Music (WAV, MP2; MP3 listed, not played) in a thread of its own: it
-  plays on while you browse or look at photos, START shows Now playing. Leaving Media stops it.
-  `tools/media-samples.sh build/pcsx2-test` downloads samples (Wikimedia Commons, Big Buck Bunny).
+- **Files** (`files/files.c`, a section of its own between Apps and Settings): the devices
+  the kernel lists and the PC (host:); L2/R2 page through a folder; select (square), and from
+  the actions (triangle) copy, cut, paste, rename, delete, a new folder, select all; names from
+  an on-screen keyboard; long jobs with their progress, circle stops them. Until mxio can say
+  what a directory entry is, rename and give free space, a folder is what opens as one, rename
+  and move are a copy and a delete, and no free space is shown. Cross on an ELF starts it as a
+  game is started, back in Files after. Cross on a photo, a video or music opens it in its
+  viewer (`files/view.c`), the folder's others of its kind next to it; on 16:9 the Selected pane
+  shows a photo's picture or what a video or a track is. Photos (JPEG, PNG; not progressive
+  JPEG) full screen, scaled down to fit 9 tiles of 256 x 256; L1/R1 the folder's others. Videos
+  (MPEG-1/2 with LPCM or MP2 sound, `<mx/movie.h>` on the IPU, up to 768 x 768) with a bar of
+  where it is: cross pauses, L1/R1 10 s back or on. Music (WAV, MP2; MP3 known, not played) in a
+  thread of its own: it plays on while you browse, START shows Now playing. Leaving Files stops
+  it. `tools/media-samples.sh build/pcsx2-test` downloads samples (Wikimedia Commons, Big Buck
+  Bunny).
 - **The store** (`store/src`, in the shelves): the shell starts its **downloader** beside it
   (`MXSHELL.ELF downloader`, `src/dl.h`: its port `mxdl` and queue), which does all of the
   network and file work: the signed index on GitHub Pages
@@ -82,11 +86,10 @@ What it does now (PLAN.md, phases A and C):
   installed are behind the **Store** tile, the last on their shelf ("4 to install"): cross opens
   the store's shelf of that section (the bar says "Games · Store", circle goes back; the size
   to download includes the demo data); cross on a game there puts it in
-  **Downloads** (a page: Now, Waiting, Done; triangle cancels, square pauses, L2/R2 move, the
-  tray shows the count). Updates are looked for at the start, every 6 hours and when the network
+  the **queue** (Settings > Queue; the tray shows the count). Updates are looked for at the start, every 6 hours and when the network
   comes up; a program kept up to date gets its update by itself, others a notification and a
   mark; the shell's own in Settings > System. An install writes the program's `game.ini` and
-  cover from the index. **Downloads** is a tile in Apps (its caption: the queue). A job is the whole
+  cover from the index. A job is the whole
   program, one step after the other: downloaded (a game installed without its data: then the
   store's data for it, the demo), unpacked, converted (its `setup=` program); only then the next
   job. One bar counts the whole job once from 0 to 100 %; its word says the step (Downloading,
@@ -101,8 +104,7 @@ What it does now (PLAN.md, phases A and C):
 - **Notifications**: cards top right, from the kernel's ring (`<mx/notify.h>`: devices that come
   and go, the swap file, controllers, crashes, other programs) and the shell's own; the ones
   that came during a game when the shell is in front again. Urgent ones stay until a button or
-  until the kernel says they are over; triangle on one with an action opens its page (Storage,
-  Controllers). At the start each device the shell looked on gets a card with its games, and the swap file
+  until the kernel says they are over; they take no button of their own. At the start each device the shell looked on gets a card with its games, and the swap file
   "Swap file in use" with its path and size (also each time it comes later); only the
   controllers and the network's state at the start get none (during the boot screen and 5 s
   after it; the tray shows the network).
@@ -129,7 +131,7 @@ arguments (`mode=`, `rgb16`, ...) only change them for that run.
 
 The shell builds its own maxsdk (in its output directory) with a section per function and
 variable, and libgl and itself the same, so the linker leaves out what is not used: the ELF is
-2.2 MB with Files, Media and the store (in VM: its pages are read when used). `-Os` would make it smaller but slower: Home then
+2.2 MB with Files, its viewers and the store (in VM: its pages are read when used). `-Os` would make it smaller but slower: Home then
 misses frames while the focus moves.
 
 ```
@@ -141,7 +143,7 @@ make fakegame     # tests/fakegame.c: a stand-in game that ends with the status 
                   # (args "0 home": runs 30 s and lets the home button through)
 make home-test    # the home button on PCSX2 (RUNNER=..., HOME_KERNEL=<emulator kernel>):
                   # a stand-in game pressed home twice: its page, Resume, Close
-make package      # the store's package: mxshell-ps2max.zip (Files, Media and the store in it)
+make package      # the store's package: mxshell-ps2max.zip (Files and the store in it)
 make font         # font/font_<shape>.z and font.h from font/src
 make usbcopy      # tools/usbcopy.c: files to and from the USB stick through the host link
 ```
@@ -188,7 +190,7 @@ its pool, the shadows) and the tiles with their reflections are therefore worked
 vertex on the EE and drawn opaque, once; opaque colours get the half step added.
 
 The GS does not smooth a triangle's edges. Every rounded shape is drawn one way, as a surface
-(`src/surface.c`, used by the shell, Files and Media): cards, notifications, dialogs,
+(`src/surface.c`, used by the shell and Files): cards, notifications, dialogs,
 highlighted rows, pills, buttons, rings and bars. Its rim goes from 1.5 pixels inside its
 outline to nothing a pixel outside, blended, so its corners look right over anything (the room,
 a tile, another card); only the rim is translucent on an opaque surface. A lit surface takes the

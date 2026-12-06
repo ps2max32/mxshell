@@ -30,7 +30,7 @@
 /* only libmxk has the kernel's table (the standalone build: none) */
 #pragma weak mx__kernel
 
-static const char *const page_name[NPAGES] = {"Video", "Network", "Storage", "Controllers", "Date and time", "System"};
+static const char *const page_name[NPAGES] = {"Video", "Network", "Storage", "Queue", "Controllers", "Date and time", "System"};
 static int page, in_page, item, edit;
 /* System: its rows that take a button (the kernel and the services are shown only) */
 enum { SY_SHELL, SY_KERNEL, SY_SERVICES, SY_CHECK, SY_ROWS };
@@ -128,7 +128,8 @@ static int nitems(void) {
   }
   case P_NETWORK: return net_apply_item() + 1;
   case P_STORAGE: return st_n + 3;
-  case P_PADS: return 1; /* pads.c has its own rows */
+  case P_PADS: return 1;  /* pads.c has its own rows */
+  case P_QUEUE: return 1; /* queue.c too */
   case P_TIME: return TR_ROWS;
   case P_SYSTEM: return SY_ROWS;
   default: return 0;
@@ -721,6 +722,8 @@ void settings_goto(int pg, int swap_row) {
   settings_enter();
   page = pg, in_page = 1, edit = 0;
   pads_enter();
+  if (pg == P_QUEUE)
+    queue_enter();
   st_gen = ~0u;
   st_read();
   item = pg == P_STORAGE && swap_row ? SR_SWAP : pg == P_STORAGE ? SR_SYS : 0;
@@ -972,6 +975,7 @@ void settings_draw(void) {
   case P_NETWORK: page_network(x0, x1, y); break;
   case P_STORAGE: page_storage(x0, x1, y); break;
   case P_PADS: pads_draw(x0, x1, y + 28, in_page, 0); break;
+  case P_QUEUE: queue_draw(x0, x1, y, in_page); break;
   case P_TIME: page_time(x0, x1, y); break;
   default: page_system(x0, x1, y); break;
   }
@@ -1008,6 +1012,7 @@ void settings_draw(void) {
                : tedit ? h_tedit
                : in_page && page == P_TIME && (item == TR_ZONE || item == TR_DST || item == TR_FORMAT) ? h_choose
                : in_page && page == P_PADS ? pads_hints("Back")
+               : in_page && page == P_QUEUE ? queue_hints()
                : in_page && page == P_VIDEO ? h_video
                : in_page && page == P_NETWORK && item == NR_MODE ? h_choose
                : in_page ? h_page
@@ -1161,9 +1166,13 @@ void settings_input(void) {
       in_page = 1, item = 0, vlist = VL_MAIN, fam_of(video_choice(), &vfam, &vsub);
       if (page == P_PADS)
         pads_enter();
+      if (page == P_QUEUE)
+        queue_enter();
     }
-    /* L1: the section before (Settings is the last); circle: Home */
-    if (p & (MX_PAD_CIRCLE | MX_PAD_L1))
+    /* L1: the section before, Files (Settings is the last); circle: Home */
+    if (p & MX_PAD_L1)
+      files_page_open();
+    else if (p & MX_PAD_CIRCLE)
       screen = SCR_HOME;
     return;
   }
@@ -1188,6 +1197,11 @@ void settings_input(void) {
   }
   if (page == P_PADS) {
     if (!pads_input(p))
+      in_page = 0;
+    return;
+  }
+  if (page == P_QUEUE) {
+    if (!queue_input(p))
       in_page = 0;
     return;
   }

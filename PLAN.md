@@ -12,7 +12,7 @@ The design was settled on mockups first (not in this repository). This plan says
 | | |
 |---|---|
 | Design language | **Penumbra**: focus is light. One warm light follows the selection; the rest stays in half-shadow. Ink, graphite and warm white, and one accent (lamp, `#E9C98F`) that is only ever the light. Tiles are real geometry: thickness, a lit edge, a floor reflection. Motion: critically damped springs (focus 180 ms, layers 320 ms, launch and resume 400-560 ms), no bounce; a locked 60 fps (50 PAL), or the effect is cut. Monochrome pad glyphs. Inter Tight and JetBrains Mono (the mockups' fonts), an atlas per video mode drawn 1:1 |
-| Home | **A, Shelf**: a row of tiles on a floor; the lit tile has a caption under it (title, last played, Resume / Options); sections Games, Apps, Settings (L1/R1; 2026-11-14, replacing Play, Library, Media, System; 2026-11-22: Media, one ELF, is an app in Apps, and Emulation is left out until there are emulators to show, `section=emulation` in Apps until then); a media player is its own ELF (2026-11-15: `media/`, PLAYER.ELF; music in a thread of Media's own until the OS can keep a program beside) |
+| Home | **A, Shelf**: a row of tiles on a floor; the lit tile has a caption under it (title, last played, Resume / Options); sections Games, Apps, Files, Settings (L1/R1; 2026-12-06: Files a section of its own, Media in it; 2026-11-14, replacing Play, Library, Media, System; 2026-11-22: Media, one ELF, is an app in Apps, and Emulation is left out until there are emulators to show, `section=emulation` in Apps until then); a media player is its own ELF (2026-11-15: `media/`, PLAYER.ELF; music in a thread of Media's own until the OS can keep a program beside) |
 | Game hub | the game as a 3D slab, its settings (video Auto, aspect, controls), its size |
 | Menu over a running game | **Pedestal**: the game's last picture becomes the first, lit tile on the shelf; the rest of the row is the menu: Controllers, Notifications, Capture, Settings, Home. Square closes the game, the home button goes back to it. A tile opens a page on the same floor (Controllers: four slots P1-P4) |
 | Settings | Video (the shell's mode is the system's and the most a game gets; games ask for Auto), Controllers, Network, Storage, Date and time, Notifications, System |
@@ -209,16 +209,16 @@ MXSHELL, MXSTORE, Files and Media become one program, MXSHELL.ELF, settled on mo
 | The store: a tile on the shelves | the installed programs alone on the shelf; the last tile, **Store**, opens a shelf of the section's programs that the store has and are not installed (circle: back onto the tile). An installed one moves to the shelf. An update is a mark on its tile. (First woven into the shelves, dimmed after the installed ones: too mixed) |
 | The game page: B | one page for a game, installed or not: the 3D slab, the button (Install, Queued, Downloading, Play when ready, Play, Resume), the progress, the facts (version, size, drive, data) and a description. In a game's states: not installed, queued, downloading, preparing, installed, update, running (Resume and Close) |
 | Options (triangle) | Data (which of its data versions it plays: game.ini `versions=`), Version (keep it up to date: on or off), Converted data (convert again, remove), Delete (what the game wrote itself stays). (Saves, a game.ini `saves=` list to copy or delete, was built and removed: no game named its saves) Later: Move to another drive, Pictures, going back to the previous version |
-| Downloads | the shell's, not the store's: a page of its own (Now, Waiting, Done; cancel, pause, move), a tile in Apps |
-| The home button in a game | the game stops at its frame; the shell shows the game's page (Resume, Close, Options); home again: back to the game. (A quick menu was built and removed: the game's page and the Downloads tile do its work) |
-| Files and Media | pages of the shell (Apps), their own ELFs and packages go |
+| The queue | the shell's, not the store's: Settings > Queue (Now, Waiting, Done; cancel, pause, move), the tray's count. (2026-12-06: first a page with its tile in Apps, Downloads; moved into Settings and named Queue, as it installs and optimises too) |
+| The home button in a game | the game stops at its frame; the shell shows the game's page (Resume, Close, Options); home again: back to the game. (A quick menu was built and removed: the game's page and the queue do its work) |
+| Files | a section of the shell between Apps and Settings (Games, Apps, Files, Settings); a photo, a video or music opens in its viewer from there. (2026-12-06: Files and Media, first two pages with tiles in Apps, are one Files; Media's browsing by kind went) |
 
 ### The downloader's messages
 
 A port of its own, `mxdl` (`<mx/msg.h>`: a request and its reply, 256 bytes each). The
 shell asks, the downloader answers; nothing comes unasked but the kernel's notifications
 (`mx_notify`: an install done or failed, an update found). The shell reads the queue a few
-times a second while Downloads or a page with progress is open, and once a second else.
+times a second while the Queue or a page with progress is open, and once a second else.
 
 | Request | Reply |
 |---|---|
@@ -246,6 +246,7 @@ sequence number changes.
 | C7 | Converting in the background: the converters (`setup=`) get a mode without a screen that says how far they are; the downloader starts them after a download and stops them while a game runs. Built on the downloader's side (src/dl.h: `bg=<job>`, DL_PROGRESS, DL_GAME; converting is an install's last step, a DL_W_CONVERT job only from Options; the shell says when a game runs; Downloads and the game page show Optimising for PS2 N%). Until the kernel can start a program from a process beside, the shell starts the converter for the downloader (DL_SPAWN, DL_SPAWNED, DL_CONVERTED) and ends it when a game starts; Options > Converted data: Make it now. The games' converters have bg mode (games session, local). Tested on PCSX2: waiting for a game and going on after it; a converter that fails. Open: mx_sleep_us in a process beside resets the PS2 with kernel 9e97e19 (reported to MXOS) | the games' converters |
 | C8 | The home button in a game. Built: at the home button the shell takes the front (a79e9d1) and shows the game's page (cross Resume, square Close, triangle Options); home again: back into the game. A program started from Files too. (First built as a quick menu over the game's last picture, removed: the page and the Downloads tile in Apps do it) | kernel 64 (the shell the front's manager) |
 | C9 | The store's catalogue and the move: MXSTORE, Files and Media leave the store, the shell's package replaces them, their folders are removed. Done (local, with the next release): the catalogue without files, media and mxstore; the shell builds one package; their ELFs, store.c and game.ini files gone; their old folders are tiles like any program, removed with Options > Delete (no special code) | C1-C6 |
+| C10 | Simpler (2026-12-06): Downloads moved into Settings as Queue (it installs and optimises too); Files and Media one Files (Media's viewers opened from Files, its browsing by kind gone), a section between Apps and Settings; no tiles of the shell's own in Apps. Built, tested on PCSX2 | C3, C6 |
 
 ## Open points
 

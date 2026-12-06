@@ -209,13 +209,11 @@ struct game {
   /* installed, and the store has a newer version: upd_version (C4) */
   u8 upd;
   char upd_version[16];
-  u8 builtin; /* the shell's own page: BI_FILES, BI_MEDIA, BI_DOWNLOADS (no ELF, no folder) */
 };
-enum { BI_NONE, BI_FILES, BI_MEDIA, BI_DOWNLOADS };
 /* Home's sections (L1 and R1 go through them): what a program is, and Settings */
 /* (Emulation gets a section of its own when there are emulators to show
    there: until then section=emulation is shown in Apps) */
-enum { SEC_GAMES, SEC_APPS, SEC_SETTINGS, NSECS };
+enum { SEC_GAMES, SEC_APPS, SEC_FILES, SEC_SETTINGS, NSECS };
 extern const char *const sec_name[NSECS];
 extern int home_sec;
 extern int home_store; /* Home shows the store's shelf of its section (the Store tile) */
@@ -289,11 +287,11 @@ void store_check(void);  /* look for updates now (DL_CHECK) */
 void store_index_text(char *s, u32 n); /* the store's state in words */
 int store_cancel(const char *id); /* its job out of the queue (or stopped) */
 extern const char *shell_self; /* argv[0] (main.c) */
-/* Downloads (downloads.c): the shell's page, the quick menu (SELECT) over any screen */
-void downloads_open(void);
-void downloads_draw(void);
-void downloads_input(void);
-void downloads_summary(char *s, u32 n); /* the queue in a line */
+/* the downloader's queue (queue.c): Settings' Queue, the tray's count */
+void queue_enter(void);                                  /* Settings' Queue (queue.c) */
+void queue_draw(float x0, float x1, float y, int active);
+int queue_input(u32 pressed);                            /* 0: the page left */
+const char *const *queue_hints(void);
 void tray_downloads(float *x, float cy); /* the tray's count (tray.c calls it) */
 void home_focus_on(int g); /* Home's focus on game g (its section) */
 void games_textures(void); /* the covers as textures (after a game, again) */
@@ -342,19 +340,26 @@ void cfg_load(void);
 void cfg_save(void);
 
 /* ---- screens ---- */
-enum { SCR_BOOT, SCR_HOME, SCR_HUB, SCR_SETTINGS, SCR_LAUNCH, SCR_DITHER, SCR_GAMEPADS, SCR_DOWNLOADS, SCR_OPTIONS,
-       SCR_FILES, SCR_MEDIA };
-/* Files and Media, pages of the shell (C6: files/files.c, media/media.c
-   built with SHELL_PAGE): their tiles in Apps are the shell's own */
+enum { SCR_BOOT, SCR_HOME, SCR_HUB, SCR_SETTINGS, SCR_LAUNCH, SCR_DITHER, SCR_GAMEPADS, SCR_OPTIONS,
+       SCR_FILES };
+/* Files, a section of the shell (files/files.c), between Apps and Settings */
 void files_page_open(void);
 void files_page_step(void);
 void files_page_draw(void);
 void files_leave(void);
-void media_page_open(void);
-void media_page_step(void);
-void media_page_draw(void);
-void media_leave(void);
-int media_animating(void);    /* a video, the music's progress: frames */
+/* Files' viewers (files/view.c): photos, videos, music */
+int view_kind(const char *name);             /* 0 photo, 1 video, 2 music, -1 none */
+int view_open(const char *dir, const char *name); /* 1: opened (or said why not) */
+int view_on(void);                           /* a viewer on the screen */
+void view_step(void);                        /* each of Files' frames */
+void view_draw(void);
+void view_now_line(void);                    /* the track playing, bottom left */
+void view_music_show(void);                  /* START: the music's screen */
+void view_stop(void);                        /* leaving Files */
+void view_device_gone(const char *root);
+void view_preview_step(const char *path);    /* Files' chosen file (0: none) */
+float view_preview_draw(float x0, float y, float x1);
+int view_animating(void);
 int settings_animating(void); /* a tried video mode counting down */
 void shell_changed(void);     /* something to show: frames for a moment (main.c) */
 /* a program started as a game is (main.c), from a page: its exit status
@@ -383,7 +388,7 @@ void hub_input(void);
 void settings_draw(void);
 void settings_input(void);
 void settings_enter(void);
-enum { P_VIDEO, P_NETWORK, P_STORAGE, P_PADS, P_TIME, P_SYSTEM, NPAGES };
+enum { P_VIDEO, P_NETWORK, P_STORAGE, P_QUEUE, P_PADS, P_TIME, P_SYSTEM, NPAGES };
 /* the date and time (clock.c, kernel version 29) */
 struct mx_tm;
 struct clock_zone {

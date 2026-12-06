@@ -3,8 +3,7 @@
    shell holds a copy: cfg_set changes the copy, cfg_save hands the changed
    keys to the kernel (a video mode being tried is not saved until it is
    confirmed), and cfg_arg sets a key for this run only (test arguments,
-   never saved). The apps (Files, Media) read the store too; only the shell
-   may change it. */
+   never saved). Only the shell may change it. */
 #include <mx/debug.h>
 #include <mx/setting.h>
 #include <string.h>

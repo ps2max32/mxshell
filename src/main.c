@@ -5,9 +5,9 @@
 
    Arguments, for pictures and tests from the host:
      dev=host        look for games on host: too (ps2client's directory)
-     screen=hub|settings|boot   start on that screen
+     screen=hub|settings|files|queue|boot   start on that screen
      right=<n>       the focus n tiles to the right (with pick: right n times on that row)
-     sec=<n>         start in that section (0 Games, 1 Apps, 2 Settings)
+     sec=<n>         start in that section (0 Games, 1 Apps, 2 Files, 3 Settings)
      walk            (tests) the focus a tile on every 20 frames, there and back
      refl=a|b|c      (tests) the reflection's look
      mode=<video.mode>  (tests) video.mode for this run: 240p, 288p, 480i, 576i,
@@ -72,11 +72,11 @@ static u32 screen_at, back_at;
 void status_draw(void) {
   /* the sections, the active one with the lamp's dot under it */
   float x = MARGIN;
-  int active = screen == SCR_SETTINGS ? SEC_SETTINGS : home_sec;
+  int active = screen == SCR_SETTINGS ? SEC_SETTINGS : screen == SCR_FILES ? SEC_FILES : home_sec;
   for (int i = 0; i < NSECS; i++) {
     int on = i == active;
     char name[24];
-    mx_snprintf(name, sizeof name, on && home_store && screen != SCR_SETTINGS ? "%s" DOT "Store" : "%s", sec_name[i]);
+    mx_snprintf(name, sizeof name, on && home_store && active < SEC_FILES ? "%s" DOT "Store" : "%s", sec_name[i]);
     float w = d_text_w(FONT_BODY, name);
     d_text(FONT_BODY, x, TOP, name, argb(on ? C_WHITE : C_FAINT, 1));
     if (on) {
@@ -327,18 +327,6 @@ static void launch(void) {
   if (g < 0)
     return;
   /* the shell's own pages: opened, a paused game stays */
-  if (games[g].builtin == BI_FILES) {
-    files_page_open();
-    return;
-  }
-  if (games[g].builtin == BI_MEDIA) {
-    media_page_open();
-    return;
-  }
-  if (games[g].builtin == BI_DOWNLOADS) {
-    downloads_open();
-    return;
-  }
   if (run_id && g == run_game) {
     game_resume();
     return;
@@ -614,8 +602,9 @@ int main(int argc, char **argv) {
       right = a[6] - '0';
     else if (!strncmp(a, "sec=", 4)) {
       home_sec = a[4] - '0';
-      if (home_sec >= SEC_SETTINGS) /* Settings is its own screen */
-        home_sec = SEC_APPS, start = SCR_SETTINGS;
+      /* Files and Settings are screens of their own */
+      if (home_sec >= SEC_FILES)
+        start = home_sec == SEC_FILES ? SCR_FILES : SCR_SETTINGS, home_sec = SEC_APPS;
     }
     else if (!strncmp(a, "mode=", 5))
       cfg_arg("video.mode", a + 5);
@@ -693,8 +682,10 @@ int main(int argc, char **argv) {
       cfg_arg("video.dither", a + 7);
     else if (!strcmp(a, "screen=home"))
       start = SCR_HOME;
-    else if (!strcmp(a, "screen=downloads"))
-      start = SCR_DOWNLOADS;
+    else if (!strcmp(a, "screen=queue")) /* tests: Settings' Queue */
+      start = SCR_SETTINGS, page_arg = P_QUEUE;
+    else if (!strcmp(a, "screen=files"))
+      start = SCR_FILES;
     else if (!strncmp(a, "options=", 8)) /* tests: the focused game's Options, option n (0 Data .. 3 Delete) */
       start = SCR_OPTIONS, opt_test = atoi(a + 8);
     else if (!strncmp(a, "queue=", 6)) /* tests: these (id,id,...) into the downloader's queue at the start */
@@ -804,8 +795,8 @@ int main(int argc, char **argv) {
         }
         else if (start == SCR_DITHER)
           screen = SCR_DITHER;
-        else if (start == SCR_DOWNLOADS)
-          downloads_open();
+        else if (start == SCR_FILES)
+          files_page_open();
         else if (start == SCR_OPTIONS && focus_game() >= 0) {
           options_open(focus_game());
           for (int k = 0; k < opt_test; k++) {
@@ -842,17 +833,11 @@ int main(int argc, char **argv) {
     case SCR_HOME:
       home_input();
       break;
-    case SCR_DOWNLOADS:
-      downloads_input();
-      break;
     case SCR_OPTIONS:
       options_input();
       break;
     case SCR_FILES:
       files_page_step();
-      break;
-    case SCR_MEDIA:
-      media_page_step();
       break;
     case SCR_HUB:
       hub_input();
@@ -883,7 +868,7 @@ int main(int argc, char **argv) {
     was_screen = screen;
     int busy = ticks - changed_at < 40 /* what a button or a new screen starts moves about 0.6 s */ ||
                toast_busy() || stats || screen == SCR_BOOT || screen == SCR_LAUNCH ||
-               (screen == SCR_SETTINGS && settings_animating()) || (screen == SCR_MEDIA && media_animating()) ||
+               (screen == SCR_SETTINGS && settings_animating()) || (screen == SCR_FILES && view_animating()) ||
                (back_at && ticks - back_at < 24);
     calm = busy ? 0 : calm + 1;
     /* a frame when the clock's minute changes; while the downloader works
@@ -924,17 +909,11 @@ int main(int argc, char **argv) {
     case SCR_GAMEPADS:
       gamepads_draw();
       break;
-    case SCR_DOWNLOADS:
-      downloads_draw();
-      break;
     case SCR_OPTIONS:
       options_draw();
       break;
     case SCR_FILES:
       files_page_draw();
-      break;
-    case SCR_MEDIA:
-      media_page_draw();
       break;
     }
     d_begin_2d();

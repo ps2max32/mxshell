@@ -1,7 +1,9 @@
-/* Files: a page of MXSHELL2 (its tile in Apps). The memory cards, the USB
-   drive, the HDD and the host: browse them, select, copy, move, rename,
-   delete, make folders. The shell steps and draws it each frame
-   (files_page_*); a long job draws its own frames.
+/* Files: a section of MXSHELL2 (Games, Apps, Files, Settings). The memory
+   cards, the USB drive, the HDD and the host: browse them, select, copy,
+   move, rename, delete, make folders; a photo, a video or music opens in
+   its viewer (view.c). The shell steps and draws it each frame
+   (files_page_*); a long job draws its own frames. L1 and R1 go to the
+   sections next to it, L2 and R2 page through a folder.
 
    Three panes: the devices, the folder, and (16:9) what is selected. What
    the OS cannot do yet is done another way, until mxio has the calls
@@ -673,11 +675,11 @@ static void draw_preview(void) {
   char path[256];
   join(path, sizeof path, cwd, e->name);
   d_text_fit(FONT_TITLE, FONT_SMALL, x0 + 20, TOPY + 84, x1 - x0 - 40, e->name, argb(C_WHITE, 1));
+  static const char *const kinds[] = {"Photo", "Video", "Music"};
+  int vk = e->dir ? -1 : view_kind(e->name);
   const char *kind = e->dir ? "Folder"
+                     : vk >= 0 ? kinds[vk]
                      : ends_with(e->name, ".elf") ? "Program (ELF)"
-                     : ends_with(e->name, ".png") || ends_with(e->name, ".jpg") || ends_with(e->name, ".tga") ? "Picture"
-                     : ends_with(e->name, ".mpg") || ends_with(e->name, ".m2v") || ends_with(e->name, ".pss") ? "Video"
-                     : ends_with(e->name, ".mp3") || ends_with(e->name, ".wav") || ends_with(e->name, ".ogg") ? "Sound"
                      : ends_with(e->name, ".irx") ? "IOP module"
                                                   : "File";
   char sz[24] = "";
@@ -694,6 +696,11 @@ static void draw_preview(void) {
   y += 28;
   d_text(FONT_SMALL, x0 + 20, y, "Where", argb(C_FAINT, 1));
   d_text_fit(FONT_SMALL, FONT_LABEL, x0 + 110, y, x1 - x0 - 130, cwd, argb(C_WHITE, 1));
+  /* a photo, a video or music: its picture or what it is (view.c) */
+  if (vk >= 0) {
+    view_preview_draw(x0 + 20, y + 26, x1 - 20);
+    return;
+  }
   /* a text file: its first lines, read once per entry */
   int text = !e->dir && (ends_with(e->name, ".txt") || ends_with(e->name, ".ini") || ends_with(e->name, ".cfg") ||
                          ends_with(e->name, ".md") || ends_with(e->name, ".log") || ends_with(e->name, ".dat"));
@@ -839,14 +846,14 @@ static void draw(void) {
   room_light(MARGIN + 160, 140, 520, 320, 0.05f);
   d_begin_2d();
   room_draw();
-  /* the title and where */
-  float x = d_text(FONT_TITLE, MARGIN - 2, 80, "Files", argb(C_WHITE, 1));
+  /* where */
   if (cdev >= 0)
-    d_text_fit(FONT_BODY, FONT_SMALL, x + 24, 80, SCR_W - MARGIN - x - 24, cwd, argb(C_DIM, 1));
+    d_text_fit(FONT_SMALL, FONT_LABEL, MARGIN, 94, SCR_W - 2 * MARGIN, cwd, argb(C_DIM, 1));
   draw_devices();
   draw_list();
   draw_preview();
-  static const char *const h_dev[] = {SYM_CROSS, "Open", SYM_CIRCLE, "Close Files", 0};
+  view_now_line();
+  static const char *const h_dev[] = {SYM_CROSS, "Open", "L1 R1", "Section", SYM_CIRCLE, "Back", 0};
   static const char *const h_list[] = {SYM_CROSS, "Open", SYM_SQUARE, "Select", SYM_TRIANGLE, "Actions",
                                        SYM_CIRCLE, "Up", 0};
   static const char *const h_menu[] = {SYM_CROSS, "Choose", SYM_CIRCLE, "Back", 0};
@@ -859,6 +866,7 @@ static void draw(void) {
   case M_BUSY: draw_busy(); break;
   default: hints_draw(pane == P_DEVICES ? h_dev : h_list); break;
   }
+  status_draw();
 }
 
 /* a whole frame: a long job's, and the app's own loop */
@@ -901,6 +909,7 @@ static void devs_refresh(void) {
     if (!strcmp(devs[d].root, was))
       cdev = d;
   if (was[0] && cdev < 0) {
+    view_device_gone(was);
     toast(N_DEVICE, "Removed", was, 0);
     pane = P_DEVICES, nents = 0, cwd[0] = 0;
   }
@@ -921,6 +930,18 @@ static void look_step(void) {
 
 static void browse_input(void) {
   u32 p = pad_pressed;
+  /* the sections next to it: Apps, Settings */
+  if (p & MX_PAD_L1) {
+    files_leave();
+    return;
+  }
+  if (p & MX_PAD_R1) {
+    view_stop();
+    settings_enter();
+    return;
+  }
+  if (p & MX_PAD_START)
+    view_music_show();
   if (pane == P_DEVICES) {
     if (p & MX_PAD_UP && dsel > 0)
       dsel--;
@@ -956,9 +977,9 @@ static void browse_input(void) {
     sel--;
   if (p & MX_PAD_DOWN && sel + 1 < nents)
     sel++;
-  if (p & MX_PAD_L1)
+  if (p & MX_PAD_L2)
     sel = sel > rows ? sel - rows : 0;
-  if (p & MX_PAD_R1)
+  if (p & MX_PAD_R2)
     sel = sel + rows < nents ? sel + rows : nents ? nents - 1 : 0;
   if (p & MX_PAD_LEFT)
     pane = P_DEVICES, dsel = cdev;
@@ -976,6 +997,8 @@ static void browse_input(void) {
       strcpy(cwd, p2);
       list(0);
     }
+  } else if (p & MX_PAD_CROSS && nents && view_open(cwd, ents[sel].name)) {
+    /* a photo, a video or music: in its viewer */
   } else if (p & MX_PAD_CROSS && nents && ends_with(ents[sel].name, ".elf")) {
     char p2[256];
     join(p2, sizeof p2, cwd, ents[sel].name);
@@ -1035,9 +1058,9 @@ static void menu_input(void) {
 
 
 
-/* ---- Files as a page of the shell (PLAN.md C6): opened from its tile in
-   Apps, a step and a draw each of the shell's frames, circle at the
-   devices back to Home ---- */
+/* ---- Files as a section of the shell: opened from Home (R1 from Apps)
+   or Settings (L1), a step and a draw each of the shell's frames; circle
+   at the devices or L1 back to Home ---- */
 void files_page_open(void) {
   static int ready;
   if (!ready) {
@@ -1056,11 +1079,26 @@ void files_page_open(void) {
   screen = SCR_FILES;
 }
 
-void files_leave(void) { screen = SCR_HOME; }
+/* back to Home (Apps): the music and a video stop */
+void files_leave(void) {
+  view_stop();
+  home_sec = SEC_APPS;
+  screen = SCR_HOME;
+}
 
 void files_page_step(void) {
   if (ticks % 15 == 0)
     devs_refresh(), look_step();
+  /* a viewer on the screen takes the buttons */
+  int viewing = view_on();
+  view_step();
+  if (viewing)
+    return;
+  char p[256];
+  int chosen = mode == M_BROWSE && pane == P_LIST && cdev >= 0 && nents && !ents[sel].dir;
+  if (chosen)
+    join(p, sizeof p, cwd, ents[sel].name);
+  view_preview_step(chosen ? p : 0);
   switch (mode) {
   case M_BROWSE: browse_input(); break;
   case M_MENU: menu_input(); break;
@@ -1074,4 +1112,9 @@ void files_page_step(void) {
   }
 }
 
-void files_page_draw(void) { draw(); }
+void files_page_draw(void) {
+  if (view_on())
+    view_draw();
+  else
+    draw();
+}

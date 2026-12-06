@@ -54,8 +54,6 @@ static void enter(int g) {
     size_kb = games[g].size_kb; /* to download */
     return;
   }
-  if (games[g].builtin)
-    return;
   vers_read(g);
   char path[112];
   game_path(path, sizeof path, g, "");
@@ -185,8 +183,6 @@ void hub_draw(void) {
       d_rect(bx, y + 14, x1, y + 20, argb(C_SLAB, 1), argb(C_SLAB, 1));
       d_rect(bx, y + 14, bx + (x1 - bx) * pct, y + 20, argb(C_LAMP, 1), argb(C_LAMP, 1));
     }
-  } else if (gm->builtin) {
-    bx += d_button(bx, y, SYM_CROSS, "Open", 1) + 12;
   } else {
     bx += d_button(bx, y, SYM_CROSS, paused ? "Resume" : "Play", 1) + 12;
     /* its update: what the downloader does with it, or triangle */
@@ -222,14 +218,6 @@ void hub_draw(void) {
     mx_snprintf(v, sizeof v, "%u.%u MB", size_kb / 1024, (size_kb % 1024) * 10 / 1024);
   else
     mx_snprintf(v, sizeof v, "%u KB", size_kb);
-  if (gm->builtin) {
-    fact(x + col, y + 8, x1 - x - col, "Where", "Part of the shell, updated with it");
-    static const char *const hints_bi[] = {SYM_CROSS, "Open", SYM_CIRCLE, "Back", 0};
-    hints_draw(hints_bi);
-    ui_fade = 1;
-    status_draw();
-    return;
-  }
   if (gm->store) {
     fact(x + col, y + 8, col - 16, "To download", v);
     fact(x + 2 * col, y + 8, col, "Version", gm->version[0] ? gm->version : "-");
@@ -318,7 +306,7 @@ void hub_input(void) {
     store_cancel(games[hub_game].dir);
   } else if (pad_pressed & MX_PAD_SQUARE && hub_game >= 0 && hub_game != run_game && games[hub_game].upd) {
     store_update(hub_game);
-  } else if (pad_pressed & MX_PAD_TRIANGLE && hub_game >= 0 && !games[hub_game].store && !games[hub_game].builtin) {
+  } else if (pad_pressed & MX_PAD_TRIANGLE && hub_game >= 0 && !games[hub_game].store) {
     options_open(hub_game);
   } else if (pad_pressed & MX_PAD_SQUARE && hub_game >= 0 && hub_game == run_game) {
     char m[48];

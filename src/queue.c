@@ -1,10 +1,8 @@
-/* MXSHELL2: Downloads (PLAN.md phase C, C3), the shell's, not the store's.
-   The work is the downloader's (dl.h), a process beside the shell; this is
-   its queue on the screen: a page of its own (Now, Waiting, Done: cancel,
-   pause, move, the game's page), and the quick menu, SELECT on any screen
-   of the shell: a card with the queue, then Controllers, Network and
-   Storage (Notifications, Media and Power come later). The tray shows the
-   count while there are jobs. */
+/* MXSHELL2: the Queue, a page of Settings. The work is the downloader's
+   (dl.h), a process beside the shell: what the store downloads, installs,
+   optimises for the PS2 and removes, one job a program. This is its queue
+   on the screen: Now, Waiting, Done; cancel, pause, move, the game's page.
+   The tray shows the count while there are jobs. */
 #include <mx/debug.h>
 #include <mx/pad.h>
 #include <mx/time.h>
@@ -13,8 +11,7 @@
 #include "dl.h"
 #include "pn.h"
 
-static int back_to = SCR_HOME; /* the screen circle goes back to */
-static int sel;                /* the row chosen */
+static int sel; /* the row chosen */
 
 /* ---- what a job is, in words ---- */
 
@@ -99,10 +96,8 @@ static const struct dl_item *row_item(const struct row *r) {
   return r->kind == R_DONE ? &store_ended()->item[r->i] : &store_queue()->item[r->i];
 }
 
-void downloads_open(void) {
-  if (screen != SCR_DOWNLOADS)
-    back_to = screen == SCR_LAUNCH ? SCR_HOME : screen; /* its tile: back to Home */
-  screen = SCR_DOWNLOADS;
+/* the page opened (Settings, cross on Queue) */
+void queue_enter(void) {
   sel = 0;
   store_poll_now();
 }
@@ -131,21 +126,30 @@ static void row_draw(const struct row *r, float x0, float x1, float y, int chose
                                    .line = argb(C_SLAB, 1), .a = 1, .hollow = 1});
   thumb(x0 + 16, mid - 22, 34, 44, it->id, done ? 0.6f : 1);
   const char *t = store_title(it->id);
-  float tx = x0 + 66, colw = x1 - x0 > 900 ? 280 : 200, cx = x1 - 150 - colw;
+  /* wide: a column for the bar and the details; narrow (Settings in 4:3):
+     the bar along the bottom of the row, the details on the second line */
+  int narrow = x1 - x0 < 560;
+  float tx = x0 + 66, colw = narrow ? 0 : x1 - x0 > 900 ? 280 : 200, cx = narrow ? x1 - 90 : x1 - 150 - colw;
   d_text_fit(FONT_BODY, FONT_SMALL, tx, mid - 4, cx - tx - 20, t, argb(done ? C_DIM : C_WHITE, 1));
   char phase[48], detail[48], right[24], s[64];
   if (r->kind == R_NOW) {
     float k = job_words(it, phase, detail, right, sizeof phase);
-    mx_snprintf(s, sizeof s, "%s" DOT "%s", what_name(it->what), phase);
-    d_text(FONT_SMALL, tx, mid + 20, s, argb(C_DIM, 1));
-    d_bar(cx, mid - 9, cx + colw, mid - 4, k, it->held ? C_DIM : C_LAMP, 1);
-    if (detail[0])
-      d_text(FONT_SMALL, cx, mid + 18, detail, argb(C_DIM, 1));
+    if (narrow) {
+      mx_snprintf(s, sizeof s, "%s%s%s", phase, detail[0] ? DOT : "", detail);
+      d_text_fit(FONT_SMALL, FONT_LABEL, tx, mid + 20, cx - tx, s, argb(C_DIM, 1));
+      d_bar(x0 + 10, y1 - 5, x1 - 10, y1 - 3, k, it->held ? C_DIM : C_LAMP, 1);
+    } else {
+      mx_snprintf(s, sizeof s, "%s" DOT "%s", what_name(it->what), phase);
+      d_text(FONT_SMALL, tx, mid + 20, s, argb(C_DIM, 1));
+      d_bar(cx, mid - 9, cx + colw, mid - 4, k, it->held ? C_DIM : C_LAMP, 1);
+      if (detail[0])
+        d_text(FONT_SMALL, cx, mid + 18, detail, argb(C_DIM, 1));
+    }
     d_text(FONT_SMALL, x1 - 20 - d_text_w(FONT_SMALL, right), mid + 6, right, argb(C_WHITE, 1));
   } else if (r->kind == R_WAIT) {
     mx_snprintf(s, sizeof s, "%s" DOT "waiting", what_name(it->what));
     d_text(FONT_SMALL, tx, mid + 20, s, argb(C_DIM, 1));
-    if (it->total) {
+    if (it->total && !narrow) {
       mb(s, sizeof s, it->total);
       d_text(FONT_SMALL, cx, mid + 6, s, argb(C_FAINT, 1));
     }
@@ -156,7 +160,7 @@ static void row_draw(const struct row *r, float x0, float x1, float y, int chose
                     : it->phase == DL_P_CANCELLED ? "Cancelled" : it->what == DL_W_CONVERT ? "Not made: at its next start" : "Failed";
     d_text(FONT_SMALL, tx, mid + 20, what_name(it->what), argb(C_FAINT, 1));
     struct mx_tm tm;
-    if (it->done && clock_now(&tm) == 0) {
+    if (it->done && !narrow && clock_now(&tm) == 0) {
       /* the time it ended, in the clock's zone: now less how long ago */
       s64 ago = mx_time() - (s64)it->done;
       long long min = (long long)tm.hour * 60 + tm.minute - ago / 60;
@@ -170,16 +174,12 @@ static void row_draw(const struct row *r, float x0, float x1, float y, int chose
   }
 }
 
-void downloads_draw(void) {
+/* Settings' page: the rows from y between x0 and x1, the chosen one lit
+   while the page is open (active) */
+void queue_draw(float x0, float x1, float y, int active) {
   store_watch();
   rows_build();
-  room_begin(-1);
-  room_light(SCR_W * 0.5f, -30, 700, 420, 0.07f);
-  d_begin_2d();
-  room_draw();
   const struct dl_queue *q = store_queue();
-  float x0 = MARGIN, x1 = SCR_W - MARGIN;
-  float x = d_text(FONT_DISP, x0 - 2, 128, "Downloads", argb(C_WHITE, 1));
   char s[96], r[16];
   if (q->n) {
     int n = mx_snprintf(s, sizeof s, "%u in the queue", q->n);
@@ -191,27 +191,32 @@ void downloads_draw(void) {
     }
   } else
     mx_snprintf(s, sizeof s, "Nothing in the queue");
-  d_text(FONT_BODY, x + 22, 128, s, argb(C_DIM, 1));
-  float y = 170;
+  d_text(FONT_BODY, x0, y, s, argb(C_DIM, 1));
+  y += 18;
   int last = -1;
   for (int i = 0; i < nrows; i++) {
     if (rows[i].kind != last) {
       static const char *const head[] = {"Now", "Waiting", "Done"};
       y += last < 0 ? 0 : 12;
-      d_label(x0 + 18, y + 20, head[rows[i].kind], argb(C_FAINT, 1));
+      d_label(x0, y + 20, head[rows[i].kind], argb(C_FAINT, 1));
       y += 32, last = rows[i].kind;
     }
     if (y + ROW_H > SCR_H - 70)
       break;
-    row_draw(&rows[i], x0, x1, y, i == sel);
+    row_draw(&rows[i], x0, x1, y, active && i == sel);
     y += ROW_H + ROW_GAP;
   }
   if (!nrows) {
-    row_note(x0, y + 20, "The store's programs are behind the Store tile, the last on a shelf:");
-    row_note(x0, y + 46, "cross on one puts it here.");
+    row_note(x0, y + 20, "What the store downloads, installs and optimises waits here.");
+    row_note(x0, y + 46, "The store's programs are behind the Store tile, the last on a shelf.");
   }
+}
+
+/* its buttons while it is open */
+const char *const *queue_hints(void) {
   static const char *h[14];
   int n = 0;
+  const struct dl_queue *q = store_queue();
   const struct row *cur = nrows ? &rows[sel] : 0;
   if (cur && cur->kind != R_DONE)
     h[n++] = SYM_TRIANGLE, h[n++] = "Cancel";
@@ -222,8 +227,7 @@ void downloads_draw(void) {
   if (cur && store_game_of(row_item(cur)->id) >= 0)
     h[n++] = SYM_CROSS, h[n++] = "The game's page";
   h[n++] = SYM_CIRCLE, h[n++] = "Back", h[n] = 0;
-  hints_draw(h);
-  tray_draw();
+  return h;
 }
 
 static void say(int r, const char *title, const char *why) {
@@ -232,23 +236,21 @@ static void say(int r, const char *title, const char *why) {
   store_poll_now();
 }
 
-void downloads_input(void) {
+/* the page's buttons: 0 when it is left (circle) */
+int queue_input(u32 p) {
   rows_build();
-  u32 p = pad_pressed;
   if (p & MX_PAD_UP && sel > 0)
     sel--;
   if (p & MX_PAD_DOWN && sel + 1 < nrows)
     sel++;
-  if (p & MX_PAD_CIRCLE) {
-    screen = back_to == SCR_DOWNLOADS ? SCR_HOME : back_to;
-    return;
-  }
+  if (p & MX_PAD_CIRCLE)
+    return 0;
   char why[60];
   const struct dl_queue *q = store_queue();
   if (p & MX_PAD_SQUARE && q->n)
-    say(dlc_op(DL_PAUSE, 0, q->paused ? 0 : 1, why, sizeof why), "Downloads", why);
+    say(dlc_op(DL_PAUSE, 0, q->paused ? 0 : 1, why, sizeof why), "Queue", why);
   if (!nrows)
-    return;
+    return 1;
   const struct row *cur = &rows[sel];
   const struct dl_item *it = row_item(cur);
   if (p & MX_PAD_TRIANGLE && cur->kind != R_DONE)
@@ -266,20 +268,7 @@ void downloads_input(void) {
       screen = SCR_HUB;
     }
   }
-}
-
-/* the queue in a line (the Downloads tile's caption) */
-void downloads_summary(char *s, u32 n) {
-  const struct dl_queue *q = store_queue();
-  if (!q->n) {
-    mx_snprintf(s, n, "Nothing in the queue");
-    return;
-  }
-  int k = mx_snprintf(s, n, "%u in the queue", q->n);
-  if (q->paused)
-    mx_snprintf(s + k, n - (u32)k, DOT "paused");
-  else if (q->got && q->item[0].phase != DL_P_WAIT)
-    mx_snprintf(s + k, n - (u32)k, DOT "%s %u%%", store_title(q->item[0].id), (u32)(store_item_frac(&q->item[0]) * 100));
+  return 1;
 }
 
 /* the tray: an arrow down, the jobs and the running one's part */
