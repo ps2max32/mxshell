@@ -7,6 +7,7 @@
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
+#include <mx/debug.h>
 #include <mx/net.h>
 #include <mx/thread.h>
 #include <mx/timer.h>
@@ -143,6 +144,7 @@ static int conn_open(const char *host, u32 port, struct https_result *r) {
   }
   u64 t1 = mxstore_cycles();
   r->ms_dns += ms(t1 - t0), r->ms_waited += ms(t1 - t0);
+  mx_printf("https: %s: name %d (%u ms)\n", host, n, ms(t1 - t0));
   if (n != 0)
     return HTTPS_EDNS;
 
@@ -154,6 +156,7 @@ static int conn_open(const char *host, u32 port, struct https_result *r) {
     wait_net(MX_NET_WRITE);
   u64 t2 = mxstore_cycles();
   r->ms_connect += ms(t2 - t1), r->ms_waited += ms(c.waited);
+  mx_printf("https: connect %d (%u ms)\n", n, ms(t2 - t1));
   if (n != 0) {
     mx_net_close(c.s);
     c.s = -1;
@@ -169,6 +172,7 @@ static int conn_open(const char *host, u32 port, struct https_result *r) {
   c.waited = 0;
   n = RETRY(mbedtls_ssl_handshake(&c.ssl));
   r->ms_handshake += ms(mxstore_cycles() - t2), r->ms_waited += ms(c.waited);
+  mx_printf("https: handshake %d (%u ms, %u waited)\n", n, ms(mxstore_cycles() - t2), ms(c.waited));
   if (n) {
     u32 flags = mbedtls_ssl_get_verify_result(&c.ssl);
     int cert = flags && flags != (u32)-1;
@@ -403,10 +407,14 @@ int https_get(const char *url, https_sink sink, void *ctx, struct https_result *
   memset(r, 0, sizeof *r);
   tls_error[0] = 0;
   c.s = -1;
+  u64 t0 = mxstore_cycles();
+  mx_printf("https: %s: setting up\n", url);
   if (https_init())
     return HTTPS_ESETUP;
+  mx_printf("https: TLS set up (%u ms)\n", ms(mxstore_cycles() - t0));
   if (mx_net_init() < 0)
     return HTTPS_ESETUP;
+  mx_printf("https: network ready (%u ms)\n", ms(mxstore_cycles() - t0));
   if (strlen(url) >= sizeof next)
     return HTTPS_EURL;
   strcpy(next, url);

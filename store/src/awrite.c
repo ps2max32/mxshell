@@ -9,6 +9,7 @@
    about 200 KB/s. */
 #include "store.h"
 
+#include <mx/mem.h>
 #include <mx/mx.h>
 #include <mx/sif.h>
 #include <mx/thread.h>
@@ -22,7 +23,9 @@ static int sem_free = -1, sem_full = -1;
 static int fd, cur, wcur;
 static u32 fill;
 static volatile int err;
-static u8 stack[16 << 10] MX_ALIGNED(16) MX_IRQ_BSS; /* a thread stack: core */
+/* the thread's stack: pinned, taken at the first write (the shell, which
+   writes none, keeps none) */
+#define STACK (16u << 10)
 
 static void writer(void *arg) {
   (void)arg;
@@ -41,7 +44,7 @@ void aw_begin(int file) {
   if (sem_free < 0) {
     sem_free = mx_sema_create(2, 2);
     sem_full = mx_sema_create(0, 2);
-    mx_thread_start(writer, 0, stack, sizeof stack, mx_thread_prio(mx_thread_self()));
+    mx_thread_start(writer, 0, mx_heap_alloc(mx_heap_pinned, STACK, 16), STACK, mx_thread_prio(mx_thread_self()));
   }
   fd = file, err = 0, fill = 0, cur = 0, wcur = 0;
   mx_sema_wait(sem_free); /* the first buffer */

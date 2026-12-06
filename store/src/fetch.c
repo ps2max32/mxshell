@@ -12,6 +12,7 @@
 #include <mbedtls/sha256.h>
 #include <mbedtls/x509.h>
 #include <mx/kernel.h>
+#include <mx/mem.h>
 #include <mx/mx.h>
 #include <mx/sif.h>
 #include <mx/pic.h>
@@ -46,6 +47,14 @@ const char *fetch_error(int e) {
 }
 
 int fetch(const char *url, fetch_sink sink, void *ctx) {
+  if (!strncmp(url, "https://", 8) && strncmp(site_base, "https://", 8)) {
+    /* a site in a directory (tests): what the index names elsewhere is in
+       its pkg/, by its file name */
+    const char *name = strrchr(url, '/') + 1;
+    char full[320];
+    mx_snprintf(full, sizeof full, "%spkg/%s", site_base, name);
+    return fetch(full, sink, ctx);
+  }
   if (!strncmp(url, "https://", 8)) {
     static struct https_result r;
     int e = https_get(url, (https_sink)sink, ctx, &r);
@@ -323,12 +332,27 @@ static void load_index(void) {
     fetch_failed(r);
     return;
   }
+  /* the downloader keeps the index as it came (catalog_load cuts it up) */
+  char *copy = index_keep ? malloc(m.n) : 0;
+  if (copy)
+    memcpy(copy, index_buf, m.n);
   int c = catalog_load(index_buf, m.n, sig, s.n);
   if (c < 0) {
+    free(copy);
     fail(c == -2 ? "A newer MXSTORE is needed" : "The index is not signed by us", catalog_error);
     return;
   }
   mx_printf("store: index of %s, %d programs\n", index_generated, nentries);
+  if (copy) {
+    char p[128];
+    mx_snprintf(p, sizeof p, "%s/index.sig", index_keep);
+    mkdirs(p);
+    if (write_file(p, sig, s.n) == 0) {
+      mx_snprintf(p, sizeof p, "%s/index.ini", index_keep);
+      write_file(p, copy, m.n);
+    }
+    free(copy);
+  }
   scan_installed();
   for (int i = 0; i < nentries; i++) {
     memset(&covers[i], 0, sizeof covers[i]);
@@ -341,7 +365,11 @@ static void load_index(void) {
 
 /* ---- the thread ---- */
 static int sema = -1;
-static u8 stack[96 << 10] MX_ALIGNED(16) MX_IRQ_BSS;
+/* its stack: pinned, taken at its start (a program that does not start the
+   worker, the shell, keeps none) */
+#define STACK (96u << 10)
+void (*worker_done)(void);
+const char *index_keep;
 
 static void worker(void *arg) {
   (void)arg;
@@ -349,11 +377,14 @@ static void worker(void *arg) {
     if (job.kind != J_NONE) {
       switch (job.kind) {
       case J_INDEX: load_index(); break;
+      case J_FETCH: fetch_entry(job.entry, job.dev); break;
       case J_INSTALL: install_entry(job.entry, job.dev); break;
       case J_REMOVE: remove_entry(job.entry); break;
       case J_SCAN: scan_installed(); break;
       }
       job.kind = J_NONE;
+      if (worker_done)
+        worker_done();
       continue;
     }
     struct picture *p = pic_wanted();
@@ -367,13 +398,15 @@ static void worker(void *arg) {
 
 void worker_start(void) {
   sema = mx_sema_create(0, 1000);
-  mx_thread_start(worker, 0, stack, sizeof stack, mx_thread_prio(mx_thread_self()) + 1);
+  void *stack = mx_heap_alloc(mx_heap_pinned, STACK, 16);
+  mx_thread_start(worker, 0, stack, STACK, mx_thread_prio(mx_thread_self()) + 1);
 }
 int worker_busy(void) { return job.kind != J_NONE; }
 void worker_job(int kind, int entry, int dev, int replace) {
   if (job.kind != J_NONE)
     return;
-  job.entry = entry, job.dev = dev, job.cancel = 0, job.replace = replace, job.phase = PH_DOWNLOAD;
+  job.entry = entry, job.dev = dev, job.cancel = 0, job.replace = replace;
+  job.phase = kind == J_INSTALL || kind == J_REMOVE ? PH_UNPACK : PH_DOWNLOAD;
   job.done = job.total = job.files = job.nfiles = job.rate = 0;
   job.message[0] = 0;
   job.kind = kind;

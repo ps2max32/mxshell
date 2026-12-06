@@ -13,7 +13,7 @@ The design was settled on mockups first (not in this repository). This plan says
 |---|---|
 | Design language | **Penumbra**: focus is light. One warm light follows the selection; the rest stays in half-shadow. Ink, graphite and warm white, and one accent (lamp, `#E9C98F`) that is only ever the light. Tiles are real geometry: thickness, a lit edge, a floor reflection. Motion: critically damped springs (focus 180 ms, layers 320 ms, launch and resume 400-560 ms), no bounce; a locked 60 fps (50 PAL), or the effect is cut. Monochrome pad glyphs. Inter Tight and JetBrains Mono (the mockups' fonts), an atlas per video mode drawn 1:1 |
 | Home | **A, Shelf**: a row of tiles on a floor; the lit tile has a caption under it (title, last played, Resume / Options); sections Games, Apps, Settings (L1/R1; 2026-11-14, replacing Play, Library, Media, System; 2026-11-22: Media, one ELF, is an app in Apps, and Emulation is left out until there are emulators to show, `section=emulation` in Apps until then); a media player is its own ELF (2026-11-15: `media/`, PLAYER.ELF; music in a thread of Media's own until the OS can keep a program beside) |
-| Game hub | the game as a 3D slab, its saves, its settings (video Auto, aspect, controls), its size |
+| Game hub | the game as a 3D slab, its settings (video Auto, aspect, controls), its size |
 | Menu over a running game | **Pedestal**: the game's last picture becomes the first, lit tile on the shelf; the rest of the row is the menu: Controllers, Notifications, Capture, Settings, Home. Square closes the game, the home button goes back to it. A tile opens a page on the same floor (Controllers: four slots P1-P4) |
 | Settings | Video (the shell's mode is the system's and the most a game gets; games ask for Auto), Controllers, Network, Storage, Date and time, Notifications, System |
 | Notifications | **Toast**: cards top right in the shell, the newest lit, older ones smaller and dimmer, about 4 s; urgent ones (battery empty) stay until a button. During a game: not shown for now (the game owns the GS); they wait and are shown when the shell comes in front, and in the Notifications tile. The same card drawn over the game is a later step |
@@ -142,7 +142,7 @@ Each step runs on the PS2 with a television (NTSC and PAL) before it counts as d
 |---|---|---|
 | A0 | The app: `apps/mxshell`, libmxk (`MX_TARGET=mxos`) and libgl; Penumbra as one header (colours, sizes, spring constants); the font atlas; a frame-time counter; a standalone build (`MX_TARGET=standalone`) for pictures on PCSX2 | – |
 | A1 | Home Shelf: games from the devices (mxshell's `game.ini` and `cover.t8`, so `package-games.sh` keeps working), the focus light (on the EE first; VU1 later), the reflection, the springs, the caption, sections. Start a game (`mx_loader_launch`: the shell waits), back at its end; its textures given back while the game runs | `mx_loader_launch`, mxio, the storage drivers on `mc0:/MXOS` |
-| A2 | Game hub: the slab, details from `game.ini`, the size of its directory, saves where `game.ini` names them (a `saves` key) | mxio |
+| A2 | Game hub: the slab, details from `game.ini`, the size of its directory | mxio |
 | A3 | Settings, the parts that need no OS change: Video (the shell's own mode: NTSC, PAL, 480p as libgl offers them), Network (edits `IPCONFIG.DAT`: used at the next start of the kernel, which the page says), Storage (the devices the shell can open, their games), Controllers (which ports have a pad, rumble test), System (the shell's and the kernel's versions, `SERVICES.CFG`). Kept in the shell's own file, `mc0:/MXOS/MXSHELL2.CFG`, until O1 | mxio, `mx_pad_*`, `mx_pad_rumble` |
 | A4 | Notifications as toasts, from what the shell sees itself: a pad came or went (`mx_pad_connected`), a device came or went (looked at every few seconds), a game ended with an error or a crash (`mx_crash_last`), a setting saved. Urgent ones stay; a history page | `mx_pad_*`, mxio, `mx_crash_last` |
 | A5 | Power-on sequence, the launch move (the lit tile grows to the screen, then the game starts) and the return (the shelf comes back with the game's tile lit) | – |
@@ -193,9 +193,63 @@ Nothing is kept for older kernels. Device hotplug needs the PS2 (PCSX2's IOP has
 | B6 | The home and resume moves as one camera move | step 5 (5d) |
 | later | The notification card drawn over a running game | step 5, O3 |
 
+## Phase C: one shell (decided 2026-12-03)
+
+MXSHELL, MXSTORE, Files and Media become one program, MXSHELL.ELF, settled on mockups first
+(three rounds, not in this repository).
+
+### Decided
+
+| | |
+|---|---|
+| One ELF, two roles | `MXSHELL.ELF` is the shell; `MXSHELL.ELF downloader` is the **downloader**, a process the shell starts beside itself at its start (`mx_proc_spawn_bg`, kernel version 59). One package, one version: they never disagree on the queue's messages |
+| The downloader | does all of the network and of the store's file work: the index (checked against its signature), the covers, packages and game data (download, check, unpack, install), removing. A **queue** of jobs, one worked at a time; the shell sees it, cancels a job, moves one up or down. A job is a whole program, its steps one after the other: download (a game: then the store's data for it, the demo), unpack, convert; then the next job. One bar per job, counted once across its steps (unpacking and converting weighed against the download by two estimates in dl.c, `UNPACK_W`, `CONVERT_W`). While a game runs only downloading goes on (it gets the time the game leaves each frame); the other steps wait for its end. (Two queues, downloading beside unpacking and converting, were weighed and left: the USB drive is shared, and the gain small) |
+| Updates | the downloader looks for them by itself: at its start and every 6 hours, and when the network comes up. An update of a program the user keeps up to date (the default) is put in the queue by itself; the others are a mark on their tile. mx OS's own (kernel, the shell) are in Settings > System |
+| Converting | a game's data is converted for the PS2 (Quake 3's CONVERT, the `setup=` program) as the last step of its install job, in the background, by the downloader, without a screen of its own. It **waits while a game runs**; downloading goes on |
+| The store: a tile on the shelves | the installed programs alone on the shelf; the last tile, **Store**, opens a shelf of the section's programs that the store has and are not installed (circle: back onto the tile). An installed one moves to the shelf. An update is a mark on its tile. (First woven into the shelves, dimmed after the installed ones: too mixed) |
+| The game page: B | one page for a game, installed or not: the 3D slab, the button (Install, Queued, Downloading, Play when ready, Play, Resume), the progress, the facts (version, size, drive, data) and a description. In a game's states: not installed, queued, downloading, preparing, installed, update, running (Resume and Close) |
+| Options (triangle) | Data (which of its data versions it plays: game.ini `versions=`), Version (keep it up to date: on or off), Converted data (convert again, remove), Delete (what the game wrote itself stays). (Saves, a game.ini `saves=` list to copy or delete, was built and removed: no game named its saves) Later: Move to another drive, Pictures, going back to the previous version |
+| Downloads | the shell's, not the store's: a page of its own (Now, Waiting, Done; cancel, pause, move), a tile in Apps |
+| The home button in a game | the game stops at its frame; the shell shows the game's page (Resume, Close, Options); home again: back to the game. (A quick menu was built and removed: the game's page and the Downloads tile do its work) |
+| Files and Media | pages of the shell (Apps), their own ELFs and packages go |
+
+### The downloader's messages
+
+A port of its own, `mxdl` (`<mx/msg.h>`: a request and its reply, 256 bytes each). The
+shell asks, the downloader answers; nothing comes unasked but the kernel's notifications
+(`mx_notify`: an install done or failed, an update found). The shell reads the queue a few
+times a second while Downloads or a page with progress is open, and once a second else.
+
+| Request | Reply |
+|---|---|
+| `ADD id dev what` (what: the program, a data version, an update) | the job's number, or why not |
+| `CANCEL job`, `MOVE job up or down`, `PAUSE`, `RESUME` | 0 or why not |
+| `QUEUE from` | up to 8 jobs from the from-th: number, id, what, phase, done and total, rate |
+| `INDEX` | the index's state: its sequence number (changes when a newer index or the devices' installs were read), or why there is none |
+| `CHECK` | look for updates now |
+
+The index itself goes through a file, not through messages: the downloader writes the
+checked `index.ini` and `index.sig` to `<system folder>/.store/`, with the covers in
+`.store/img/<sha256>` as now; the shell reads them (and checks the signature again) when the
+sequence number changes.
+
+### Steps
+
+| Step | What | Needs |
+|---|---|---|
+| C1 | The downloader: the store's worker (catalog, fetch, install, unpack, https) without screens, as `MXSHELL.ELF downloader`; its port and queue; the index to `.store/`; the shell starts it and shows the queue in a test line | kernel 59 |
+| C2 | The store in the shelves (C) and the game page (B) with its states; Install, Cancel | C1 |
+| C3 | The Downloads page, its tile in Apps, the tray's download count. Built: Downloads (Now, Waiting, Done; cancel, pause, move, the game's page; the downloader keeps the last 5 ended, `DL_DONE`), its tile in Apps (the queue in its caption), the tray's download sign with the count and the whole job's part | C1 |
+| C4 | Looking for updates by itself; keep up to date per program; mx OS's updates in Settings > System. Built: the downloader checks at its start, every 6 hours (a thread asleep between) and at a new network address; an update of a program kept up to date (`store.<id>.auto` not `0`) goes into the queue, else a notification once a version and a mark (Home's caption, the page's Update button and Version fact); kind=system (the shell): Settings > System, the shell pinning its own pages first. A search again fills a list of its own and swaps it in at the end (the shelf and an open page stay) | C1 |
+| C5 | Options: Data, Version, Converted data, Delete. Built (options.c, the page's triangle): Data chooses the version (moved from the page's square), Version switches `store.<id>.auto` and puts an update in Downloads, Converted data shows and removes what game.ini `converted=` names, Delete through the downloader (DL_W_REMOVE). The page's square: Update, Cancel (a job of the game's), Close (paused); the paused game's Controllers moved to the quick menu | C2 |
+| C6 | Files and Media as pages of the shell. Built: files/files.c and media/media.c compiled into the shell with SHELL_PAGE (still their own ELFs without it, until C9), their tiles the shell's own in Apps (`builtin`; the old folders files/ and media/ are skipped); an ELF started from Files runs as a game does (`shell_run`), back to Files after it; leaving Media stops its music and a video. Open: their covers; the shell's ELF is 2.2 MB now (a game had 384 KB less free on PCSX2: to look at) | |
+| C7 | Converting in the background: the converters (`setup=`) get a mode without a screen that says how far they are; the downloader starts them after a download and stops them while a game runs. Built on the downloader's side (src/dl.h: `bg=<job>`, DL_PROGRESS, DL_GAME; converting is an install's last step, a DL_W_CONVERT job only from Options; the shell says when a game runs; Downloads and the game page show Optimising for PS2 N%). Until the kernel can start a program from a process beside, the shell starts the converter for the downloader (DL_SPAWN, DL_SPAWNED, DL_CONVERTED) and ends it when a game starts; Options > Converted data: Make it now. The games' converters have bg mode (games session, local). Tested on PCSX2: waiting for a game and going on after it; a converter that fails. Open: mx_sleep_us in a process beside resets the PS2 with kernel 9e97e19 (reported to MXOS) | the games' converters |
+| C8 | The home button in a game. Built: at the home button the shell takes the front (a79e9d1) and shows the game's page (cross Resume, square Close, triangle Options); home again: back into the game. A program started from Files too. (First built as a quick menu over the game's last picture, removed: the page and the Downloads tile in Apps do it) | kernel 64 (the shell the front's manager) |
+| C9 | The store's catalogue and the move: MXSTORE, Files and Media leave the store, the shell's package replaces them, their folders are removed. Done (local, with the next release): the catalogue without files, media and mxstore; the shell builds one package; their ELFs, store.c and game.ini files gone; their old folders are tiles like any program, removed with Options > Delete (no special code) | C1-C6 |
+
 ## Open points
 
-- Where a game keeps its saves and how the hub finds them; play time per game needs O6 and a
+- Play time per game needs O6 and a
   record the shell writes (in O1, or a file per game).
 - The font: an open font with Latin accents (Inter Tight: SIL OFL), and the size of its atlas.
 - 16:9 in SD (done for the shell, `video.aspect`): what a 4:3 game does.

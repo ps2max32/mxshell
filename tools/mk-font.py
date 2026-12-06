@@ -27,7 +27,8 @@ on a TV):
   FONT_TITLE  Inter Tight 300: the lit tile's name, section titles
   FONT_DISP   Inter Tight 300: the caption's title, a page's title
 Characters 1-4 of BODY and BUTTON are the pad's cross, circle, square and
-triangle as outlines; 5 is the middle dot.
+triangle as outlines; 5 is the middle dot. Character 6 of SMALL is the
+download sign (an arrow into a tray), for the tray.
 """
 import os
 import sys
@@ -115,6 +116,22 @@ def symbol(kind, px, wide):
     return big.resize((max(1, round(s * wide)), s), Image.LANCZOS)
 
 
+def download(px, wide):
+    """The download sign: an arrow into a tray, drawn at 8x and scaled down."""
+    s = round(px * 0.85)
+    k = 8
+    S = s * k
+    big = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(big)
+    lw = max(k, round(px * 0.09 * k))
+    m, e, c = lw // 2 + k // 2, S - lw // 2 - k // 2, S // 2
+    d.line((c, m, c, round(S * 0.55)), 255, lw)
+    d.line((c - round(S * 0.26), round(S * 0.31), c, round(S * 0.57), c + round(S * 0.26), round(S * 0.31)), 255, lw,
+           joint="curve")
+    d.line((m, round(S * 0.68), m, e, e, e, e, round(S * 0.68)), 255, lw, joint="curve")
+    return big.resize((max(1, round(s * wide)), s), Image.LANCZOS)
+
+
 def build(mode, paths, out, hfile):
     W, wide, pxs = MODES[mode]
     sizes = []
@@ -128,6 +145,9 @@ def build(mode, paths, out, hfile):
             for c, kind in SYMS.items():
                 im = symbol(kind, px, wide)
                 gl[c] = (im, 1, ascent - round(px * 0.36) - im.height // 2, im.width + 2)
+        if name == "SMALL":
+            im = download(px, wide)
+            gl[6] = (im, 1, ascent - round(px * 0.36) - im.height // 2, im.width + 2)
         sizes.append((name, px, ascent, descent, gl))
 
     items = [(si, c) for si, s in enumerate(sizes) for c in s[4]]

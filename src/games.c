@@ -1,6 +1,6 @@
 /* MXSHELL2: the games, from <device>/PS2MAX/<game>/game.ini (the format
    mxshell and its package-games.sh use: title, year, type, elf, args,
-   description, cover; and saves, data), on the devices the kernel lists
+   description, cover; and data), on the devices the kernel lists
    (devlist.c) but the memory cards. A game starts beside the shell
    (mx_proc_spawn); the shell's textures are given back first. */
 #define GL_GLEXT_PROTOTYPES 1
@@ -23,6 +23,15 @@ struct pdev gdevs[PDEV_MAX];
 int ngdevs;
 int gdev_games[PDEV_MAX];
 #define dev_root(d) gdevs[d].root
+/* A search again (after the first): the games and their devices are looked
+   for into a list of their own, put in place of the shown one when it is
+   done, so the shelf (and the page open on it) stays meanwhile */
+static int staged;
+static struct game st_games[MAX_GAMES];
+static int st_dev[MAX_GAMES], st_n, st_ngdevs, st_gdev_games[PDEV_MAX];
+static struct pdev st_gdevs[PDEV_MAX];
+#define scan_root(d) (staged ? st_gdevs[d].root : gdevs[d].root)
+static void add_to(struct game *gs, int *devs, int *n, const struct game *g, int dev);
 
 static int game_dev[MAX_GAMES];
 
@@ -55,12 +64,12 @@ static int read_ini(int dev, struct game *g) {
   /* the store's game.ini has its keys too (apps/mxstore docs/index-format.md) */
   static char buf[2048]; /* the shelf is read by one thread */
   char path[96];
-  mx_snprintf(path, sizeof path, "%s/PS2MAX/%s/game.ini", dev_root(dev), g->dir);
+  mx_snprintf(path, sizeof path, "%s/PS2MAX/%s/game.ini", scan_root(dev), g->dir);
   int fd = mx_fio_open(path, MX_FIO_RDONLY);
   if (fd < 0) {
     /* a directory with <directory>.elf is a game too */
     mx_snprintf(g->elf, sizeof g->elf, "%s.elf", g->dir);
-    mx_snprintf(path, sizeof path, "%s/PS2MAX/%s/%s", dev_root(dev), g->dir, g->elf);
+    mx_snprintf(path, sizeof path, "%s/PS2MAX/%s/%s", scan_root(dev), g->dir, g->elf);
     fd = mx_fio_open(path, MX_FIO_RDONLY);
     if (fd < 0)
       return -1;
@@ -91,11 +100,12 @@ static int read_ini(int dev, struct game *g) {
       else if (!strcmp(s, "description")) set(g->desc, sizeof g->desc, v);
       else if (!strcmp(s, "cover")) set(g->cover, sizeof g->cover, v);
       else if (!strcmp(s, "cover_hd")) set(g->cover_hd, sizeof g->cover_hd, v);
-      else if (!strcmp(s, "saves")) set(g->saves, sizeof g->saves, v);
       else if (!strcmp(s, "data")) set(g->data, sizeof g->data, v);
       else if (!strcmp(s, "setup")) set(g->setup, sizeof g->setup, v);
       else if (!strcmp(s, "setup_args")) set(g->setup_args, sizeof g->setup_args, v);
       else if (!strcmp(s, "versions")) set(g->versions, sizeof g->versions, v);
+      else if (!strcmp(s, "version")) set(g->version, sizeof g->version, v);
+      else if (!strcmp(s, "converted")) set(g->converted, sizeof g->converted, v);
       else if (!strcmp(s, "order")) g->order = (u8)atoi(v);
       else if (!strcmp(s, "section")) {
         char sec[16];
@@ -108,6 +118,9 @@ static int read_ini(int dev, struct game *g) {
     }
     s = *e ? e + 1 : e;
   }
+  /* a setup program without converted=: its folder ps2 (mx-os.md) */
+  if (g->setup[0] && !g->converted[0])
+    set(g->converted, sizeof g->converted, "ps2");
   return g->title[0] && g->elf[0] ? 0 : -1;
 }
 
@@ -123,15 +136,30 @@ static void scan(int dev, int dir) {
     if (read_ini(dev, &g) < 0)
       continue;
     g.base = title_colour(g.title);
-    /* sorted by order=, then by title */
-    int j = ngames++;
-    for (; j > 0 && (games[j - 1].order > g.order ||
-                     (games[j - 1].order == g.order && strcmp(games[j - 1].title, g.title) > 0));
-         j--)
-      games[j] = games[j - 1], game_dev[j] = game_dev[j - 1];
-    games[j] = g, game_dev[j] = dev;
+    if (staged)
+      add_to(st_games, st_dev, &st_n, &g, dev);
+    else
+      games_add(&g, dev);
   }
 }
+
+/* sorted by order=, then by title; the store's after the installed ones */
+static void add_to(struct game *gs, int *devs, int *n, const struct game *g, int dev) {
+  if (*n >= MAX_GAMES)
+    return;
+  int j = (*n)++;
+  for (; j > 0 && (gs[j - 1].store > g->store ||
+                   (gs[j - 1].store == g->store &&
+                    (gs[j - 1].order > g->order ||
+                     (gs[j - 1].order == g->order && strcmp(gs[j - 1].title, g->title) > 0))));
+       j--)
+    gs[j] = gs[j - 1], devs[j] = devs[j - 1];
+  gs[j] = *g, devs[j] = dev;
+  if (!g->base)
+    gs[j].base = title_colour(g->title);
+}
+
+void games_add(const struct game *g, int dev) { add_to(games, game_dev, &ngames, g, dev); }
 
 static int step_dev;
 int games_searching, host_only;
@@ -150,10 +178,46 @@ void games_search(void) {
 }
 
 /* the devices again (the memory cards hold no games), the games forgotten */
+/* the shell's own pages on the Apps shelf (C6): Files and Media */
+static void builtins_add(struct game *gs, int *devs, int *n) {
+  static const struct {
+    const char *dir, *title, *type, *desc;
+    u8 bi, order;
+  } b[] = {
+      {"downloads", "Downloads", "App",
+       "What the store installs, updates and converts: the queue, the one running and how far, the ones that "
+       "ended. Square pauses the queue, triangle cancels a job.",
+       BI_DOWNLOADS, 1},
+      {"media", "Media", "Media",
+       "Photos (JPEG, PNG), videos (MPEG-1 and -2 with their sound, on the IPU) and music (WAV, MP2) from the "
+       "memory cards, the USB drive, the hard disk and the host. L1 and R1 between them.",
+       BI_MEDIA, 2},
+      {"files", "Files", "App",
+       "The files of the memory cards, the USB drive, the hard disk and the host: copy, move, rename, delete, "
+       "new folders.",
+       BI_FILES, 3},
+  };
+  for (u32 i = 0; i < sizeof b / sizeof b[0]; i++) {
+    struct game g;
+    memset(&g, 0, sizeof g);
+    set(g.dir, sizeof g.dir, b[i].dir), set(g.title, sizeof g.title, b[i].title);
+    set(g.type, sizeof g.type, b[i].type), set(g.desc, sizeof g.desc, b[i].desc);
+    set(g.year, sizeof g.year, "2026");
+    g.sec = SEC_APPS, g.builtin = b[i].bi, g.order = b[i].order;
+    add_to(gs, devs, n, &g, 0);
+  }
+}
+
 void games_restart(void) {
-  games_textures_free();
-  ngames = 0;
   step_dev = 0;
+  /* the shelf has games: it stays until the new list is there */
+  staged = ngames > 0;
+  if (!staged)
+    games_textures_free(), ngames = 0;
+  st_n = 0;
+  struct pdev *gd = staged ? st_gdevs : gdevs;
+  int *gg = staged ? st_gdev_games : gdev_games;
+  int *ng = staged ? &st_ngdevs : &ngdevs;
   struct pdev all[PDEV_MAX];
   int n = host_only ? 0 : pdevs_read(all, PDEV_MAX - 1, 0);
   if (cfg_get("dev.host", "0")[0] == '1') {
@@ -161,27 +225,60 @@ void games_restart(void) {
     strcpy(all[n].root, "host:");
     all[n++].kind = MX_DEV_HOST;
   }
-  ngdevs = 0;
+  *ng = 0;
   for (int i = 0; i < n; i++)
     if (all[i].kind != MX_DEV_MC)
-      gdevs[ngdevs] = all[i], gdev_games[ngdevs++] = 0;
+      gd[*ng] = all[i], gg[(*ng)++] = 0;
+  if (staged)
+    builtins_add(st_games, st_dev, &st_n);
+  else
+    builtins_add(games, game_dev, &ngames);
+}
+
+/* the new list in place of the shown one; the focus on the same game */
+static void swap_in(void) {
+  int f = focus_game();
+  char root[12] = "", dir[32] = "";
+  if (f >= 0)
+    mx_snprintf(root, sizeof root, "%s", game_root(f)), mx_snprintf(dir, sizeof dir, "%s", games[f].dir);
+  games_textures_free();
+  memcpy(games, st_games, (u32)st_n * sizeof *games);
+  memcpy(game_dev, st_dev, (u32)st_n * sizeof *game_dev);
+  ngames = st_n;
+  memcpy(gdevs, st_gdevs, sizeof gdevs);
+  memcpy(gdev_games, st_gdev_games, sizeof gdev_games);
+  ngdevs = st_ngdevs;
+  staged = 0;
+  if (f >= 0)
+    home_focus_on(games_find(root, dir));
 }
 
 /* one device a step, so the frames go on */
 int games_step(void) {
-  if (step_dev >= ngdevs)
+  int nd = staged ? st_ngdevs : ngdevs;
+  if (step_dev >= nd) {
+    if (staged)
+      swap_in();
     return 1;
+  }
   int d = step_dev++;
   char path[24];
-  mx_snprintf(path, sizeof path, "%s/PS2MAX", dev_root(d));
+  mx_snprintf(path, sizeof path, "%s/PS2MAX", scan_root(d));
   int dir = mx_fio_dopen(path);
   if (dir >= 0) {
-    int before = ngames;
+    int before = staged ? st_n : ngames;
     scan(d, dir);
     mx_fio_dclose(dir);
-    gdev_games[d] = ngames - before;
+    if (staged)
+      st_gdev_games[d] = st_n - before;
+    else
+      gdev_games[d] = ngames - before;
   }
-  return step_dev >= ngdevs;
+  if (step_dev < nd)
+    return 0;
+  if (staged)
+    swap_in();
+  return 1;
 }
 
 /* A cover: a CLUT of 256 RGBA entries in the GS's CSM1 order (alpha 0x80),
@@ -265,6 +362,16 @@ static void data_path(char *out, int len, int i, const char *f) {
   else
     mx_snprintf(rel, sizeof rel, "%s", f);
   game_path(out, len, i, rel);
+}
+
+int game_has_file(int i, const char *f) {
+  char path[160];
+  data_path(path, sizeof path, i, f);
+  int fd = mx_fio_open(path, MX_FIO_RDONLY);
+  if (fd < 0)
+    return 0;
+  mx_fio_close(fd);
+  return 1;
 }
 
 /* up to the next c or the end of s, into d (n bytes); s after it */

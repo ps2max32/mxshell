@@ -1,6 +1,5 @@
 /* MXSHELL2: a game's hub. Its tile as a slab turned towards the light, its
-   details from game.ini, where it is and how large, and its saves where
-   game.ini names them (saves=<directory on the same device>). */
+   details from game.ini, where it is and how large. */
 #include <mx/debug.h>
 #include <mx/pad.h>
 #include <mx/sif.h>
@@ -10,8 +9,6 @@
 
 static int hub_game = -1;
 static u32 size_kb;
-static int nsaves;
-static char save_name[3][40];
 static struct spring in;
 static int leaving;
 /* its data's versions (game.ini versions=): the one it starts (-1: none
@@ -52,25 +49,30 @@ static void vers_read(int g) {
 static void enter(int g) {
   hub_game = g;
   in.x = 0, in.v = 0, leaving = 0, asking = 0;
+  nvers = vthere = 0, vcur = -1;
+  if (games[g].store) {
+    size_kb = games[g].size_kb; /* to download */
+    return;
+  }
+  if (games[g].builtin)
+    return;
   vers_read(g);
   char path[112];
   game_path(path, sizeof path, g, "");
   path[strlen(path) - 1] = 0;
   size_kb = dir_kb(path, 2);
-  nsaves = 0;
-  if (games[g].saves[0]) {
-    game_path(path, sizeof path, g, games[g].saves);
-    int d = mx_fio_dopen(path);
-    if (d >= 0) {
-      char name[64];
-      u32 sz;
-      while (mx_fio_dread(d, name, sizeof name, &sz) > 0)
-        if (name[0] != '.' && nsaves < 3)
-          strncpy(save_name[nsaves], name, 39), save_name[nsaves++][39] = 0;
-      mx_fio_dclose(d);
-    }
-  }
 }
+
+/* the hub of game g at once, without its way in (back from a game with the
+   home button: the game's page as it was left) */
+void hub_open(int g) {
+  enter(g);
+  in.x = 1;
+  screen = SCR_HUB;
+}
+
+/* after a start from it: entered again next time (its size read again) */
+void hub_reset(void) { hub_game = -1; }
 
 /* text wrapped at width w, at most lines lines; returns the y after it */
 static float para(float x, float y, float w, const char *s, int lines) {
@@ -171,23 +173,74 @@ void hub_draw(void) {
     for (int j = 0; j < nvers; j++)
       if (vers[j].there)
         bx += d_button(bx, y + 16, j == vsel ? SYM_CROSS : "", vers[j].name, j == vsel) + 12;
-  } else
+  } else if (gm->store || store_installing(gm->dir)) {
+    /* the store's, or one being installed (its data after it): Install, or
+       what the downloader does with it and how far */
+    float pct;
+    const char *st = store_job_state(gm->dir, &pct);
+    bx += d_button(bx, y, st ? "" : SYM_CROSS, st ? st : "Install", !st) + 12;
+    if (st)
+      bx += d_button(bx, y, SYM_SQUARE, "Cancel", 0) + 12;
+    if (pct >= 0) {
+      d_rect(bx, y + 14, x1, y + 20, argb(C_SLAB, 1), argb(C_SLAB, 1));
+      d_rect(bx, y + 14, bx + (x1 - bx) * pct, y + 20, argb(C_LAMP, 1), argb(C_LAMP, 1));
+    }
+  } else if (gm->builtin) {
+    bx += d_button(bx, y, SYM_CROSS, "Open", 1) + 12;
+  } else {
     bx += d_button(bx, y, SYM_CROSS, paused ? "Resume" : "Play", 1) + 12;
-  if (!paused && !asking && vthere >= 2)
-    bx += d_button(bx, y, SYM_SQUARE, "Version", 0) + 12;
-  if (paused) {
-    bx += d_button(bx, y, SYM_TRIANGLE, "Controllers", 0) + 12;
-    bx += d_button(bx, y, SYM_SQUARE, "Close", 0) + 12;
+    /* its update: what the downloader does with it, or triangle */
+    float pct;
+    const char *st = store_job_state(gm->dir, &pct);
+    char u[40];
+    if (paused)
+      bx += d_button(bx, y, SYM_SQUARE, "Close", 0) + 12;
+    else if (st) {
+      mx_snprintf(u, sizeof u, "Update: %s", st);
+      bx += d_button(bx, y, SYM_SQUARE, u, 0) + 12;
+    } else if (gm->upd) {
+      mx_snprintf(u, sizeof u, "Update %s", gm->upd_version);
+      bx += d_button(bx, y, SYM_SQUARE, u, 0) + 12;
+    }
+    if (!asking)
+      bx += d_button(bx, y, SYM_TRIANGLE, "Options", 0) + 12;
   }
   y += 82;
   d_rect(x, y - 18, x1, y - 17, argb(C_WHITE, 0.08f), argb(C_WHITE, 0.08f));
   char v[64];
   float col = (x1 - x) / 3;
-  fact(x, y + 8, col - 16, "Year", gm->year[0] ? gm->year : "-");
+  if (!gm->store && gm->version[0]) {
+    /* installed by the store: its version (the year is in the caption on Home) */
+    if (gm->upd)
+      mx_snprintf(v, sizeof v, "%s, %s there", gm->version, gm->upd_version);
+    else
+      mx_snprintf(v, sizeof v, "%s", gm->version);
+    fact(x, y + 8, col - 16, "Version", v);
+  } else
+    fact(x, y + 8, col - 16, "Year", gm->year[0] ? gm->year : "-");
   if (size_kb >= 1024)
     mx_snprintf(v, sizeof v, "%u.%u MB", size_kb / 1024, (size_kb % 1024) * 10 / 1024);
   else
     mx_snprintf(v, sizeof v, "%u KB", size_kb);
+  if (gm->builtin) {
+    fact(x + col, y + 8, x1 - x - col, "Where", "Part of the shell, updated with it");
+    static const char *const hints_bi[] = {SYM_CROSS, "Open", SYM_CIRCLE, "Back", 0};
+    hints_draw(hints_bi);
+    ui_fade = 1;
+    status_draw();
+    return;
+  }
+  if (gm->store) {
+    fact(x + col, y + 8, col - 16, "To download", v);
+    fact(x + 2 * col, y + 8, col, "Version", gm->version[0] ? gm->version : "-");
+    static const char *const hints_store[] = {SYM_CROSS, "Install", SYM_CIRCLE, "Back", 0};
+    static const char *const hints_busy[] = {SYM_SQUARE, "Cancel", SYM_CIRCLE, "Back", 0};
+    float pct;
+    hints_draw(store_job_state(gm->dir, &pct) ? hints_busy : hints_store);
+    ui_fade = 1;
+    status_draw();
+    return;
+  }
   fact(x + col, y + 8, col - 16, "Size", v);
   game_path(v, sizeof v, g, "");
   v[strlen(v) - 1] = 0;
@@ -212,19 +265,17 @@ void hub_draw(void) {
     }
     y += 80;
   }
-  if (nsaves) {
-    d_label(x, y, "Saves", argb(C_FAINT, 1));
-    for (int i = 0; i < nsaves; i++)
-      d_text(FONT_BODY, x, y + 30 + 28 * i, save_name[i], argb(C_WHITE, 1));
-  } else
-    fact(x, y, x1 - x, "Saves", gm->saves[0] ? "None yet" : "Kept by the game itself");
 
-  static const char *const hints[] = {SYM_CROSS, "Play", SYM_CIRCLE, "Back", 0};
-  static const char *const hints_vers[] = {SYM_CROSS, "Play", SYM_SQUARE, "Version", SYM_CIRCLE, "Back", 0};
+  float upct;
+  int ujob = store_job_state(gm->dir, &upct) != 0;
+  static const char *const hints_upd[] = {SYM_CROSS, "Play", SYM_SQUARE, "Update", SYM_TRIANGLE, "Options", SYM_CIRCLE, "Back", 0};
+  static const char *const hints_cancel[] = {SYM_CROSS, "Play", SYM_SQUARE, "Cancel the update", SYM_TRIANGLE, "Options", SYM_CIRCLE, "Back", 0};
+  static const char *const hints[] = {SYM_CROSS, "Play", SYM_TRIANGLE, "Options", SYM_CIRCLE, "Back", 0};
   static const char *const hints_ask[] = {SYM_CROSS, "Play this one", SYM_CIRCLE, "Back", 0};
-  static const char *const hints_paused[] = {SYM_CROSS, "Resume", SYM_TRIANGLE, "Controllers", SYM_SQUARE, "Close",
+  static const char *const hints_paused[] = {SYM_CROSS, "Resume", SYM_SQUARE, "Close", SYM_TRIANGLE, "Options",
                                              SYM_CIRCLE, "Back", 0};
-  hints_draw(paused ? hints_paused : asking ? hints_ask : vthere >= 2 ? hints_vers : hints);
+  static const char *const hints_inst[] = {SYM_SQUARE, "Cancel", SYM_TRIANGLE, "Options", SYM_CIRCLE, "Back", 0};
+  hints_draw(paused ? hints_paused : asking ? hints_ask : store_installing(gm->dir) ? hints_inst : ujob ? hints_cancel : gm->upd ? hints_upd : hints);
   ui_fade = 1;
   status_draw();
 }
@@ -249,27 +300,26 @@ void hub_input(void) {
     else if (pad_pressed & MX_PAD_CROSS && g >= 0) {
       game_ver_save(g, vers[vsel].word);
       vcur = vsel, asking = 0;
-      screen = SCR_LAUNCH, hub_game = -1;
+      screen = SCR_LAUNCH;
     }
     return;
   }
   if (pad_pressed & MX_PAD_CIRCLE)
     leaving = 1;
-  if (pad_pressed & MX_PAD_CROSS) {
+  float pct;
+  int job = hub_game >= 0 && store_job_state(games[hub_game].dir, &pct);
+  if (pad_pressed & MX_PAD_CROSS && hub_game >= 0 && (games[hub_game].store || store_installing(games[hub_game].dir))) {
+    if (!job)
+      store_install(hub_game);
+  } else if (pad_pressed & MX_PAD_CROSS) {
     if (hub_game < 0 || hub_game == run_game || !hub_ask(hub_game))
-      screen = SCR_LAUNCH, hub_game = -1;
-  } else if (pad_pressed & MX_PAD_SQUARE && hub_game >= 0 && hub_game != run_game && vthere >= 2) {
-    /* the next version there, from now on */
-    int j = game_ver_next(hub_game, vers, nvers, vcur >= 0 ? vcur : nvers - 1);
-    game_ver_save(hub_game, vers[j].word);
-    vcur = j;
-    char m[48];
-    mx_snprintf(m, sizeof m, "%s", vers[j].name);
-    toast(N_INFO, games[hub_game].title, m, 0);
-  }
-  else if (pad_pressed & MX_PAD_TRIANGLE && hub_game >= 0 && hub_game == run_game) {
-    pads_enter();
-    screen = SCR_GAMEPADS;
+      screen = SCR_LAUNCH;
+  } else if (pad_pressed & MX_PAD_SQUARE && hub_game >= 0 && hub_game != run_game && job) {
+    store_cancel(games[hub_game].dir);
+  } else if (pad_pressed & MX_PAD_SQUARE && hub_game >= 0 && hub_game != run_game && games[hub_game].upd) {
+    store_update(hub_game);
+  } else if (pad_pressed & MX_PAD_TRIANGLE && hub_game >= 0 && !games[hub_game].store && !games[hub_game].builtin) {
+    options_open(hub_game);
   } else if (pad_pressed & MX_PAD_SQUARE && hub_game >= 0 && hub_game == run_game) {
     char m[48];
     strncpy(m, games[hub_game].title, sizeof m - 1), m[sizeof m - 1] = 0;

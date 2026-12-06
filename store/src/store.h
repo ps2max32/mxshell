@@ -71,6 +71,8 @@ int catalog_load(char *data, u32 n, const u8 *sig, u32 sig_n);
 extern const char *catalog_error;
 int hex32(const char *s, u8 out[32]); /* 64 hex digits: 0, else -1 */
 const char *kv_get(const struct entry *e, const char *k);
+/* install.c: where program id is (or goes) on device dev, file in it (0: its folder) */
+void install_path(char *out, int len, int dev, const char *id, const char *file);
 /* the shell's tile colour of a title (apps/mxshell src/games.c) */
 u32 title_colour(const char *t);
 
@@ -86,6 +88,11 @@ struct sdev {
 };
 extern struct sdev sdevs[SDEV_MAX];
 extern int nsdevs, cur_dev;
+/* sdev.c: the list again when the kernel's changed (1), else 0; host: first
+   with sdev_with_host, alone with sdev_host_only (tests that write) */
+int sdevs_refresh(void);
+int sdev_find(const char *root); /* "usb0:": its index, -1 */
+extern int sdev_with_host, sdev_host_only;
 
 /* ---- the worker (fetch.c) ---- */
 /* where the index comes from: the site, or (tests) a directory such as
@@ -118,7 +125,7 @@ extern char index_title[48]; /* why it failed, the caption's title */
 extern char index_message[96];
 
 /* a job of the worker's, one at a time */
-enum { J_NONE, J_INDEX, J_INSTALL, J_REMOVE, J_SCAN };
+enum { J_NONE, J_INDEX, J_FETCH, J_INSTALL, J_REMOVE, J_SCAN }; /* J_FETCH: the archive only */
 enum { PH_DOWNLOAD, PH_CHECK, PH_UNPACK, PH_DONE, PH_FAILED, PH_CANCELLED };
 struct job {
   volatile int kind;   /* J_NONE when the worker is free */
@@ -128,7 +135,7 @@ struct job {
   volatile u32 files, nfiles;
   volatile u32 rate;   /* KB/s */
   volatile int cancel;
-  int replace;         /* J_INSTALL: a copy put there by hand may be replaced */
+  int replace;         /* J_FETCH: a copy put there by hand may be replaced */
   int kb;              /* PH_UNPACK counts KB of the archive (a data entry), not files */
   char message[96];
 };
@@ -137,6 +144,12 @@ void worker_start(void);
 int worker_busy(void);
 void worker_job(int kind, int entry, int dev, int replace); /* when not busy */
 void worker_poke(void);                        /* new pictures are wanted */
+/* the downloader's (dl.c): called by the worker after each job, on its
+   thread; it may start the next one (worker_job) */
+extern void (*worker_done)(void);
+/* the downloader's: the checked index kept in <base>/.store/ (index.ini,
+   index.sig) for the shell */
+extern const char *index_keep;
 
 /* fetch.c: url (absolute, or relative to site_base) into sink */
 typedef int (*fetch_sink)(void *ctx, const void *data, u32 size);
@@ -148,7 +161,9 @@ u8 *pic_bytes(const struct pic_ref *ref, u32 max, u32 *n);
 u64 mxstore_cycles(void);
 
 /* ---- install.c (the worker's) ---- */
-int install_entry(int e, int dev);
+int fetch_entry(int e, int dev);   /* the archive to .store/, checked */
+int install_entry(int e, int dev); /* from that archive, which it removes */
+void archive_path(char *out, int len, const struct entry *e, int dev);
 int remove_entry(int e);
 /* unpack.c: a data entry's archive (take=) into its data directory */
 int unpack_data(const struct entry *e, int dev, const char *archive);

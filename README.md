@@ -4,7 +4,7 @@ The new shell of mx OS on the PS2, on libgl, in its own design language (Penumbr
 light). It is the shell of mx OS (`mc0:/MXOS/MXSHELL.ELF`); the first shell is the branch `mxshell1`.
 What is decided, what the OS still lacks and the order of the work: [PLAN.md](PLAN.md).
 
-What it does now (PLAN.md, phase A):
+What it does now (PLAN.md, phases A and C):
 
 - **Home**: sections, L1 and R1 go through them: Games, Apps and Settings.
   Each is a shelf, the lit tile with its caption; covers from `cover.t8`, else a tile with the
@@ -12,19 +12,27 @@ What it does now (PLAN.md, phase A):
   `section=apps` (without it: Games; `emulation` is shown in Apps until it has a section of its own), its place with `order=<n>`
   (by it first, 0 without, then by title); `elf=../<dir>/<file>` names a program in another
   directory of `PS2MAX/`.
-- **Game hub** (triangle): the game as a slab, its details from `game.ini`, its size and
-  place, its saves where `game.ini` names them (`saves=<directory>`).
+- **Game page** (triangle on Home): the game as a slab, its details from `game.ini`, its
+  version, size and place. Cross
+  plays (or installs one of the store's), square updates, cancels its job or closes it when
+  paused, triangle opens its **Options** (`src/options.c`): Data (which data version it
+  plays), Version (keep it up to
+  date, `store.<id>.auto`; an update into Downloads), Converted data (what `converted=` names:
+  its size, removed), Delete (through the downloader: the files the store put there; what the game wrote itself stays; a program put there
+  by hand: its folder).
 - **Data versions** (`versions=<name>:<file>:<word>,...` in `game.ini`, maxsdk `docs/mx-os.md`
   "Packaging"; Quake 3's full game and demo): a version is there when its file in the data
   directory opens; `{version}` in `args=` and `setup_args=` is the chosen one's word. With two or
   more there and none chosen, Play asks which (left and right, cross plays it) and writes
-  `<game>/.version`; the hub shows "Data" and its square (Version) switches to the next one.
-- **Starting a game** (cross): the lit tile goes to the middle as a poster, the rest goes dark,
-  a line under it fills, then black; the shell gives back its covers and beam racing's memory.
-  The game starts beside the shell (`mx_proc_spawn`), which waits for the kernel's events: the
-  home button in the game pauses it and brings the shell in front with the game's hub (Paused:
-  cross Resume, square Close, the home button back to it); starting another game closes the
-  paused one first. Back from the game the shelf comes out of the dark; a game that ended with
+  `<game>/.version`; Options > Data switches it.
+- **Starting a game** (cross): a short way out (0.35 s, nothing moves, no progress shown: the
+  kernel's loading has none to show): all but the lit tile goes dark, then the tile; then the shell
+  gives back its covers and beam racing's memory.
+  The game starts beside the shell (`mx_proc_spawn_in`) and gets the front; the shell is the
+  front's manager (kernel version 64): the home button in the game comes to it, the game waits
+  at its frame boundary, and the shell takes the front and shows **the game's page** (cross
+  Resume, square Close, triangle Options); home again goes back into the game. Starting another
+  game closes the paused one first. Back from the game the shelf comes out of the dark; a game that ended with
   a status other than 0 leaves a notification (a crash is the kernel's).
 - **Settings** (the last section, its own screen: the pages in a list, L1 back to Apps): Video (kernel version 31, the system's
   settings of `<mx/screen.h>`: the mode as four cards, 1080 (60i, 50i, 24p, 25p, 30p), 720p (60, 50),
@@ -49,40 +57,47 @@ What it does now (PLAN.md, phase A):
   Date and time (kernel version 29: the date and time set, also in the PS2's clock; the zone,
   `time.zone`, and summer time, `time.dst`; the clock 24- or 12-hour, `clock.format`; the clock
   in the top bar when the time is known: not on PCSX2),
-  System (the shell, the kernel's version, `SERVICES.CFG`).
-- **Files** (`files/`, an app in Apps: `make files` makes `PS2MAX/files/` with `FILES.ELF` and its
-  `game.ini`, for a device's `PS2MAX/`): the devices the kernel lists and the PC (host:);
-  select (square), and from the actions (triangle) copy, cut, paste, rename, delete, a new folder,
-  select all; names from an on-screen keyboard; long jobs with their progress, circle stops
-  them. Until mxio can say what a directory entry is, rename and give free space, a folder is
-  what opens as one, rename and move are a copy and a delete, and no free space is shown.
-  Cross on an ELF starts it (Files waits). `make files-shot RUNNER=... FILES_ARGS="dev=host path=PS2MAX ops"` runs every
-  action once in PCSX2.
-- **Media** (`media/`, one app and one tile, `PS2MAX/media/PLAYER.ELF`, photos, videos and
-  music in it; `make media`): a device's `Media/<kind>` folder
-  first, any folder from there, L1 and R1 between the kinds, a preview of the chosen file at
-  16:9. Photos (JPEG, PNG; not progressive JPEG) full screen, scaled down to fit 9 tiles of
-  256 x 256, the most that fit GS memory beside 1080i's buffer; L1/R1 the folder's others.
-  Videos (MPEG-1/2 with LPCM or MP2 sound, `<mx/movie.h>` on the IPU, up to 768 x 768) with a
-  bar of where it is: cross pauses, L1/R1 10 s back or on. Music (WAV, MP2; MP3 listed, not
-  played) in a thread of its own: it plays on while you browse or look at photos, the folder's
-  next track after it, START shows Now playing (cross pause, L1/R1 previous and next, square
-  stop). It ends with Media: until the OS can keep a program beside the shell and games.
-  `tools/media-samples.sh build/pcsx2-test` downloads samples (Wikimedia Commons, Big Buck
-  Bunny) and `make media-shot RUNNER=... MEDIA_ARGS="kind=video dev=host path=Media/Videos sel=1 open keys=rx"`
-  plays one in PCSX2 (`keys=`: buttons a second apart).
-- **Store** (`store/`, MXSTORE, a tile in Apps: `make store` makes `PS2MAX/mxstore/` (the store installs it as `MXSTORE/`) with
-  `MXSTORE.ELF` and its `game.ini`): the programs of the signed index on GitHub Pages
+  System (the shell's version and its update, the kernel's version, `SERVICES.CFG`, Updates:
+  look now, and the store's state).
+- **Files** (`files/files.c`, a page of the shell, its tile in Apps): the devices the kernel
+  lists and the PC (host:); select (square), and from the actions (triangle) copy, cut, paste,
+  rename, delete, a new folder, select all; names from an on-screen keyboard; long jobs with
+  their progress, circle stops them. Until mxio can say what a directory entry is, rename and
+  give free space, a folder is what opens as one, rename and move are a copy and a delete, and
+  no free space is shown. Cross on an ELF starts it as a game is started, back in Files after.
+- **Media** (`media/media.c`, a page of the shell, its tile in Apps): a device's
+  `Media/<kind>` folder first, any folder from there, L1 and R1 between the kinds, a preview
+  of the chosen file at 16:9. Photos (JPEG, PNG; not progressive JPEG) full screen, scaled down
+  to fit 9 tiles of 256 x 256; L1/R1 the folder's others. Videos (MPEG-1/2 with LPCM or MP2
+  sound, `<mx/movie.h>` on the IPU, up to 768 x 768) with a bar of where it is: cross pauses,
+  L1/R1 10 s back or on. Music (WAV, MP2; MP3 listed, not played) in a thread of its own: it
+  plays on while you browse or look at photos, START shows Now playing. Leaving Media stops it.
+  `tools/media-samples.sh build/pcsx2-test` downloads samples (Wikimedia Commons, Big Buck Bunny).
+- **The store** (`store/src`, in the shelves): the shell starts its **downloader** beside it
+  (`MXSHELL.ELF downloader`, `src/dl.h`: its port `mxdl` and queue), which does all of the
+  network and file work: the signed index on GitHub Pages
   ([ps2max32/store](https://github.com/ps2max32/store), its format in `docs/index-format.md`
-  there), a shelf per section (Games, Apps, System, Updates; emulators in Apps, as in the shell), a page per program (its
-  wide picture, its cover, facts, screenshots: R2 shows one large), and installing, updating
-  and removing on a USB drive or the hard disk (square: which). HTTPS by mbedTLS on the EE
-  (`libs/mbedtls`), all network and file work on a thread of its own. An install writes the
-  program's `game.ini` and cover from the index, so the store and the shelf show the same; a
-  copy put there by hand is replaced only after asking. MXBOOT and MXKERNEL are shown, not yet
-  installed by it. Tests: `base=host:<dir>/` reads a site from a directory, `dev=host`,
-  `install=<id>`, `remove=<id>`, `open=<id>`, `shot=<frames>`; `store/Makefile` makes the
+  there), checked and kept in `<system folder>/.store/`, the covers, the installs, updates and
+  removals (HTTPS by mbedTLS on the EE, `libs/mbedtls`). The index's programs that are not
+  installed are behind the **Store** tile, the last on their shelf ("4 to install"): cross opens
+  the store's shelf of that section (the bar says "Games · Store", circle goes back; the size
+  to download includes the demo data); cross on a game there puts it in
+  **Downloads** (a page: Now, Waiting, Done; triangle cancels, square pauses, L2/R2 move, the
+  tray shows the count). Updates are looked for at the start, every 6 hours and when the network
+  comes up; a program kept up to date gets its update by itself, others a notification and a
+  mark; the shell's own in Settings > System. An install writes the program's `game.ini` and
+  cover from the index. **Downloads** is a tile in Apps (its caption: the queue). A job is the whole
+  program, one step after the other: downloaded (a game installed without its data: then the
+  store's data for it, the demo), unpacked, converted (its `setup=` program); only then the next
+  job. One bar counts the whole job once from 0 to 100 %; its word says the step (Downloading,
+  Installing, Optimising for PS2). While a game runs only downloading goes on ("Paused while
+  you play"). Play comes when the job is done. Tests: `base=host:<dir>/` reads a site from a directory,
+  `storewait`, `queue=<id>,...`, `dlpause`, `dl=<id>`, `dl=off`; `store/Makefile` makes the
   network tests (`tlstest.elf`, `wget.elf`).
+- While nothing moves the shell draws no frames (the last one stays on the screen) and sleeps,
+  so what runs beside it gets the EE; it draws for about 0.6 s after a button or a new screen,
+  while a card moves, a game starts, a video or music plays, and a few frames a second for the
+  downloads' progress.
 - **Notifications**: cards top right, from the kernel's ring (`<mx/notify.h>`: devices that come
   and go, the swap file, controllers, crashes, other programs) and the shell's own; the ones
   that came during a game when the shell is in front again. Urgent ones stay until a button or
@@ -101,8 +116,6 @@ What it does now (PLAN.md, phase A):
   the memory cards, USB drives, hard disk and SD card, the one with the swap file in the lamp's
   colour; left of them LAN, the network: the lamp's colour with a link and an address, dimmed
   without an address, faint without a cable, not there while the network is not started.
-- **Game menu** (the home button in a game: the game's hub, paused): Resume, Controllers (the
-  same page as Settings › Controllers; circle back to the menu, home into the game), Close.
 - **Power-on**: a point of light, a horizon, the mark, then the shelf.
 
 The games are where mxshell finds them, `<device>/PS2MAX/<game>/game.ini`
@@ -116,7 +129,7 @@ arguments (`mode=`, `rgb16`, ...) only change them for that run.
 
 The shell builds its own maxsdk (in its output directory) with a section per function and
 variable, and libgl and itself the same, so the linker leaves out what is not used: the ELF is
-0.89 MB (it stays in memory beside a game). `-Os` would make it smaller but slower: Home then
+2.2 MB with Files, Media and the store (in VM: its pages are read when used). `-Os` would make it smaller but slower: Home then
 misses frames while the focus moves.
 
 ```
@@ -126,12 +139,9 @@ make shot         # that ELF on PCSX2 (RUNNER=...) with build/pcsx2-test/PS2MAX:
                   # (ARGS="screen=hub", "screen=settings", "note", "right=<n>", "rgb16")
 make fakegame     # tests/fakegame.c: a stand-in game that ends with the status it is given
                   # (args "0 home": runs 30 s and lets the home button through)
-make home-test    # the home button on PCSX2 (RUNNER=..., HOME_KERNEL=<emulator kernel, MODULE_DIR=host:>):
-                  # a stand-in game pressed home twice: hub (host:mxshell-home1.tga), Resume, Close
-make files        # PS2MAX/files: FILES.ELF and its game.ini
-make media        # PS2MAX/media: PLAYER.ELF, its game.ini and cover
-make store        # PS2MAX/mxstore: MXSTORE.ELF and its game.ini
-make package      # the store's packages: mxshell-, files-, media-, mxstore-ps2max.zip
+make home-test    # the home button on PCSX2 (RUNNER=..., HOME_KERNEL=<emulator kernel>):
+                  # a stand-in game pressed home twice: its page, Resume, Close
+make package      # the store's package: mxshell-ps2max.zip (Files, Media and the store in it)
 make font         # font/font_<shape>.z and font.h from font/src
 make usbcopy      # tools/usbcopy.c: files to and from the USB stick through the host link
 ```

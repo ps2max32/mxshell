@@ -1,6 +1,5 @@
-/* Media: an app of MXSHELL2 (its Media section) for photos, videos and
-   music. Penumbra as the shell: the shell's drawing, font, video mode and
-   notifications (src/), its own main loop.
+/* Media: a page of MXSHELL2 (its tile in Apps) for photos, videos and
+   music. The shell steps and draws it each frame (media_page_*).
 
    Three kinds, L1 and R1 between them: Photos (JPEG, PNG: <mx/pic.h>),
    Videos (MPEG-1 and -2, alone or in a program stream with LPCM or MP2
@@ -17,8 +16,8 @@
    down to fit 1024 x 1024 first, a video's picture is copied into its
    texture each frame (mx_movie_raster).
 
-   What the OS cannot give yet: music beside a game or the shell (it ends
-   with Media); MP3 (layer III) is listed but not played. */
+   Leaving the page stops the music and a video. MP3 (layer III) is listed
+   but not played. */
 #include <GL/gl.h>
 #include <mx/debug.h>
 #include <mx/dev.h>
@@ -39,16 +38,11 @@
 #include "mxgl.h"
 #include "pn.h"
 
-MX_CORE_HEAP(512 << 10);
-
-u32 pad_pressed, pad_held;
-int screen;
-int pad_on; /* pn.h */
 
 /* ---- the kinds ---- */
 enum { K_PHOTO, K_VIDEO, K_MUSIC, NKINDS };
 static const char *const kind_name[NKINDS] = {"Photos", "Videos", "Music"};
-static const char *const kind_key[NKINDS] = {"photo", "video", "music"};
+static __attribute__((unused)) const char *const kind_key[NKINDS] = {"photo", "video", "music"};
 static const char *const kind_exts[NKINDS][6] = {
     {".jpg", ".jpeg", ".png", 0},
     {".mpg", ".mpeg", ".m2v", ".m1v", ".vob", 0},
@@ -226,7 +220,7 @@ static void kind_go(int k) {
 }
 
 /* ---- the pad ---- */
-static void read_pad(void) {
+static __attribute__((unused)) void read_pad(void) {
   pad_pressed = pad_held = 0;
   if (!pad_on)
     return;
@@ -1214,15 +1208,20 @@ static void draw_music(void) {
   hints_draw(mu.state == 1 ? hint : hint_p);
 }
 
-static void frame(void) {
-  glClearColor((C_INK >> 16 & 255) / 255.0f, (C_INK >> 8 & 255) / 255.0f, (C_INK & 255) / 255.0f, 1);
-  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+/* what Media draws (the shell's page draws it in the shell's frame) */
+static void draw(void) {
   switch (view) {
   case V_PHOTO: draw_photo(); break;
   case V_VIDEO: draw_video(); break;
   case V_MUSIC: draw_music(); break;
   default: draw_browse(); break;
   }
+}
+
+static __attribute__((unused)) void frame(void) {
+  glClearColor((C_INK >> 16 & 255) / 255.0f, (C_INK >> 8 & 255) / 255.0f, (C_INK & 255) / 255.0f, 1);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  draw();
   d_begin_2d();
   toast_draw();
   mxgl_end_frame();
@@ -1361,8 +1360,9 @@ static void browse_input(void) {
           toast(N_WARN, devs[dsel].name, "Not found", 0);
       }
     }
-    if (p & MX_PAD_CIRCLE)
-      mx_exit(0);
+    if (p & MX_PAD_CIRCLE) {
+      media_leave();
+    }
     return;
   }
   int rows = list_rows(), was = sel;
@@ -1441,141 +1441,41 @@ static void music_input(void) {
     view = V_BROWSE;
 }
 
-#ifdef MX_BIOS_CALLS
-/* the standalone build on PCSX2: arguments from host:media.txt */
-static char *file_args[12], file_buf[256];
-static int args_from_host(char ***argv) {
-  int fd = mx_fio_open("host:media.txt", MX_FIO_RDONLY), n = 0, argc = 1;
-  if (fd < 0)
-    return 1;
-  n = mx_fio_read(fd, file_buf, sizeof file_buf - 1);
-  mx_fio_close(fd);
-  file_buf[n > 0 ? n : 0] = 0;
-  file_args[0] = "media";
-  for (char *s = file_buf; *s && argc < 12;) {
-    while (*s == ' ' || *s == '\n')
-      *s++ = 0;
-    if (!*s)
-      break;
-    file_args[argc++] = s;
-    while (*s && *s != ' ' && *s != '\n')
-      s++;
-  }
-  *argv = file_args;
-  return argc;
-}
-#endif
 
-/* arguments: kind=photo|video|music the kind to start with; (tests)
-   dev=<n> open device n, path=<dir> that folder on it, sel=<n> its entry
-   n, open (open it), keys=<buttons> pressed one a second after that
-   (r l x o s t: right, left, cross, circle, start, triangle; p: a pause of a
-   second), shot=<frames> the picture to host:media.tga after that many
-   frames, mode=<video mode> */
-int main(int argc, char **argv) {
-  cfg_load();
-#ifdef MX_BIOS_CALLS
-  if (argc <= 1)
-    argc = args_from_host(&argv);
-#endif
-  int shot = 0, odev = -1, osel = 0, oopen = 0;
-  const char *opath = 0, *okeys = 0, *odev_s = 0;
-  for (int i = 1; i < argc; i++) {
-    const char *a = argv[i];
-    if (!strncmp(a, "shot=", 5))
-      shot = atoi(a + 5);
-    else if (!strncmp(a, "dev=", 4))
-      odev_s = a + 4;
-    else if (!strncmp(a, "path=", 5))
-      opath = a + 5;
-    else if (!strncmp(a, "sel=", 4))
-      osel = atoi(a + 4);
-    else if (!strcmp(a, "open"))
-      oopen = 1;
-    else if (!strncmp(a, "keys=", 5))
-      okeys = a + 5;
-    else if (!strncmp(a, "mode=", 5))
-      cfg_arg("video.mode", a + 5);
-    else if (!strncmp(a, "kind=", 5))
-      for (int k = 0; k < NKINDS; k++)
-        if (!strcmp(a + 5, kind_key[k]))
-          kind = k;
+/* ---- Media as a page of the shell (PLAN.md C6): opened from its tile,
+   a step and a draw each of the shell's frames; leaving it (circle at the
+   devices) stops the music and a video, as the app's end did ---- */
+void media_page_open(void) {
+  if (!ents && !(ents = malloc(MAXE * sizeof *ents))) {
+    toast(N_WARN, "Media", "Not enough memory", 0);
+    return;
   }
-  /* room above this thread for the movie's reader and the music (each
-     starts at this one's priority less one): a standalone program starts
-     at 0 */
-  if (mx_thread_prio(mx_thread_self()) < 8)
-    mx_thread_set_prio(mx_thread_self(), 64);
-  ents = malloc(MAXE * sizeof *ents);
-  if (!ents)
-    return 1;
-  mxgl_init();
-  pad_on = mx_pad_init() >= 0;
-  video_apply();
+  view = V_BROWSE;
   devs_refresh();
-  /* tests: dev=<n> the n-th device, or dev=<name> the one whose name starts so (dev=host) */
-  if (odev_s)
-    for (int d = 0; d < ndev; d++)
-      if ((odev_s[0] >= '0' && odev_s[0] <= '9') ? d == atoi(odev_s) : !strncmp(devs[d].root, odev_s, strlen(odev_s)))
-        odev = d;
-  u32 keys_from = 0;
-
-  for (;;) {
-    ticks++;
-    read_pad();
-    if (ticks % 15 == 0)
-      devs_refresh(), look_step();
-    if (odev >= 0 && devs[odev].state != ST_LOOKING) {
-      if (devs[odev].state == ST_UNKNOWN)
-        devs[odev].state = ST_LOOKING;
-      else {
-        if (devs[odev].state == ST_READY) {
-          open_dev(odev);
-          if (opath) {
-            join(cwd, sizeof cwd, devs[odev].root, opath);
-            list(0);
-          }
-          sel = osel < nents ? osel : 0;
-          chosen_at = ticks - 100;
-          if (oopen)
-            open_entry();
-          keys_from = ticks;
-        }
-        odev = -1;
-      }
-    }
-    /* tests: the buttons of keys=, one a second */
-    if (okeys && *okeys && keys_from && ticks - keys_from >= 60) {
-      static const struct {
-        char c;
-        u32 b;
-      } km[] = {{'r', MX_PAD_RIGHT}, {'l', MX_PAD_LEFT}, {'x', MX_PAD_CROSS}, {'o', MX_PAD_CIRCLE},
-                {'s', MX_PAD_START}, {'t', MX_PAD_TRIANGLE}, {'d', MX_PAD_DOWN}, {'u', MX_PAD_UP}};
-      for (u32 i = 0; i < sizeof km / sizeof km[0]; i++)
-        if (km[i].c == *okeys)
-          pad_pressed = km[i].b;
-      mx_printf("media: key %c\n", *okeys);
-      okeys++;
-      keys_from = ticks;
-    }
-    music_step();
-    toast_step();
-    switch (view) {
-    case V_BROWSE: browse_input(), preview_step(); break;
-    case V_PHOTO: photo_input(); break;
-    case V_VIDEO: video_input(); break;
-    case V_MUSIC: music_input(); break;
-    }
-    if (view == V_VIDEO)
-      video_step();
-    frame();
-    if (shot && ticks == (u32)shot) {
-      mu.hold = 1;
-      mx_sleep_us(40000);
-      int r = mxgl_screenshot("host:media.tga");
-      mx_printf("media: shot %d; music %d at %u of %u ms\n", r, mu.state, mu.pos_ms, mu.len_ms);
-      MX_TEST_END(r ? 1 : 0);
-      return 0;
-    }
-  }
+  screen = SCR_MEDIA;
 }
+
+void media_leave(void) {
+  if (view == V_VIDEO)
+    video_close();
+  music_stop();
+  view = V_BROWSE;
+  screen = SCR_HOME;
+}
+
+void media_page_step(void) {
+  if (ticks % 15 == 0)
+    devs_refresh(), look_step();
+  music_step();
+  switch (view) {
+  case V_BROWSE: browse_input(), preview_step(); break;
+  case V_PHOTO: photo_input(); break;
+  case V_VIDEO: video_input(); break;
+  case V_MUSIC: music_input(); break;
+  }
+  if (view == V_VIDEO)
+    video_step();
+}
+
+void media_page_draw(void) { draw(); }
+int media_animating(void) { return view == V_VIDEO || view == V_MUSIC; }

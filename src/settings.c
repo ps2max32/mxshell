@@ -32,6 +32,8 @@
 
 static const char *const page_name[NPAGES] = {"Video", "Network", "Storage", "Controllers", "Date and time", "System"};
 static int page, in_page, item, edit;
+/* System: its rows that take a button (the kernel and the services are shown only) */
+enum { SY_SHELL, SY_KERNEL, SY_SERVICES, SY_CHECK, SY_ROWS };
 /* Date and time: its rows, the field being changed (TF_*; 0 none) and the
    date and time being set */
 enum { TR_DATE, TR_ZONE, TR_DST, TR_FORMAT, TR_ROWS };
@@ -128,6 +130,7 @@ static int nitems(void) {
   case P_STORAGE: return st_n + 3;
   case P_PADS: return 1; /* pads.c has its own rows */
   case P_TIME: return TR_ROWS;
+  case P_SYSTEM: return SY_ROWS;
   default: return 0;
   }
 }
@@ -193,6 +196,7 @@ static int vrows(int *r) {
    nothing); the shell asks, and puts it back itself on circle or when its
    own 15 s are over ---- */
 static int trial, os_ask;
+int settings_animating(void) { return trial; } /* a tried mode counts down */
 static u32 trial_until;
 
 /* "<mode> <out>": now, and the one confirmed (none: the region's mode) */
@@ -876,7 +880,18 @@ static void time_input(u32 p) {
 }
 
 static void page_system(float x0, float x1, float y) {
-  row_line(x0, x1, y, "Shell", "MXSHELL2 0.2", 0, 1);
+  /* the shell: its version, an update of it (the store's index) */
+  char have[24], want[24], sv[64];
+  int upd = store_shell_versions(have, sizeof have, want, sizeof want);
+  float pct;
+  const char *st = store_job_state("mxshell", &pct);
+  if (st)
+    mx_snprintf(sv, sizeof sv, "MXSHELL %s" DOT "%s", have[0] ? have : "", st);
+  else if (upd)
+    mx_snprintf(sv, sizeof sv, "MXSHELL %s" DOT SYM_CROSS "  Update to %s", have, want);
+  else
+    mx_snprintf(sv, sizeof sv, "MXSHELL %s", have[0] ? have : "(not from the store)");
+  row_line(x0, x1, y, "Shell", sv, in_page && item == SY_SHELL, 1);
   char v[64] = "Not there";
   const struct mxk_services *k = &mx__kernel ? mx__kernel : 0;
   if (k)
@@ -893,6 +908,11 @@ static void page_system(float x0, float x1, float y) {
         *s = 0;
   }
   row_line(x0, x1, y + ROW * 2, "Services", buf[0] ? buf : "None", 0, 1);
+  row_line(x0, x1, y + ROW * 3, "Updates", SYM_CROSS "  Look now", in_page && item == SY_CHECK, 1);
+  char ix[128];
+  store_index_text(ix, sizeof ix);
+  row_note(x0, y + ROW * 3 + 44, ix);
+  row_note(x0, y + ROW * 3 + 70, "Looked for every 6 hours and when the network comes up.");
 }
 
 /* a question over the page: a title, a line, cross and circle */
@@ -1184,6 +1204,16 @@ void settings_input(void) {
     return;
   }
 
+  if (page == P_SYSTEM && p & MX_PAD_CROSS) {
+    char have[24], want[24];
+    float pct;
+    if (item == SY_SHELL && store_shell_versions(have, sizeof have, want, sizeof want) &&
+        !store_job_state("mxshell", &pct))
+      store_shell_update();
+    else if (item == SY_CHECK)
+      store_check();
+    return;
+  }
   if (page == P_NETWORK && item == NR_MODE && p & (MX_PAD_LEFT | MX_PAD_RIGHT | MX_PAD_CROSS)) {
     /* Automatic or Manual, chosen only: Apply settings uses it. Manual
        shows the manual addresses kept last */

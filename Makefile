@@ -49,11 +49,19 @@ $(MAXSDK_OUT)/libc/glue.c.o $(MAXSDK_OUT)/libmxc.a $(MAXSDK_OUT)/librt.a &: $(MX
 SCFLAGS   = $(filter-out -ffreestanding,$(CFLAGS)) -MMD -nostdlibinc -isystem $(PICOLIBC)/include \
             -I$(MXGL_INC) -ffast-math -cl-single-precision-constant
 
-SRCS = main draw surface font tile games home hub settings pads tray clock settings_store toast dither video overscan devlist
+SRCS = main draw surface font tile games home hub settings pads tray clock settings_store toast dither video overscan devlist dlc storeshelf downloads options
 # zlib's inflate (libs/zlib), for the font atlases
 ZLIB   ?= $(PS2MAX)/libs/zlib
 ZSRCS   = inflate inftrees inffast zutil adler32 uncompr
-OBJS = $(SRCS:%=$(OUT)/obj/%.o) $(OUT)/obj/font_bin.o $(ZSRCS:%=$(OUT)/obj/zlib/%.o)
+# Files and Media, pages of the shell (C6)
+PAGE_OBJS = $(OUT)/obj/page/files.o $(OUT)/obj/page/media.o
+OBJS = $(SRCS:%=$(OUT)/obj/%.o) $(OUT)/obj/font_bin.o $(ZSRCS:%=$(OUT)/obj/zlib/%.o) $(PAGE_OBJS)
+$(OUT)/obj/page/files.o: $(HERE)/files/files.c
+	@mkdir -p $(dir $@)
+	$(CC) $(SCFLAGS) -I$(HERE)/src -c $< -o $@
+$(OUT)/obj/page/media.o: $(HERE)/media/media.c
+	@mkdir -p $(dir $@)
+	$(CC) $(SCFLAGS) -I$(HERE)/src -c $< -o $@
 
 $(OUT)/obj/zlib/%.o: $(ZLIB)/%.c
 	@mkdir -p $(dir $@)
@@ -61,14 +69,12 @@ $(OUT)/obj/zlib/%.o: $(ZLIB)/%.c
 
 $(OUT)/obj/%.o: $(HERE)/src/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(SCFLAGS) -I$(ZLIB) -c $< -o $@
+	$(CC) $(SCFLAGS) -I$(ZLIB) -I$(HERE)/store/src -c $< -o $@
 
 $(OUT)/obj/font_bin.o: $(HERE)/src/font_bin.S $(wildcard $(HERE)/font/font_*.z)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -Wa,-I$(HERE)/font -I$(HERE)/font -c $< -o $@
 
-$(OUT)/mxshell.elf: $(OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LIBC_LIBS)
-	$(call link,$@,$(MX_CRT0) $(OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(LIBC_LIBS))
 
 $(OUT)/MXOS/MXSHELL.ELF: $(OUT)/mxshell.elf
 	@mkdir -p $(dir $@)
@@ -91,42 +97,18 @@ $(OUT)/fakegame.elf: $(HERE)/tests/fakegame.c $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LI
 	$(CC) $(SCFLAGS) -c $< -o $(OUT)/obj/fakegame.o
 	$(call link,$@,$(MX_CRT0) $(OUT)/obj/fakegame.o $(LIBC_LIBS))
 
+# a stand-in setup= program in the background (tests/fakeconv.c, C7)
+fakeconv: $(OUT)/fakeconv.elf
+$(OUT)/fakeconv.elf: $(HERE)/tests/fakeconv.c $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LIBC_LIBS)
+	@mkdir -p $(OUT)/obj
+	$(CC) $(SCFLAGS) -c $< -o $(OUT)/obj/fakeconv.o
+	$(call link,$@,$(MX_CRT0) $(OUT)/obj/fakeconv.o $(LIBC_LIBS))
+
 standalone:
 	$(MAKE) MX_TARGET=standalone
 
-# Files, an app of the shell (files/files.c, in its Apps section): the
-# shell's drawing, font, video mode and notifications, a main loop of its
-# own. $(OUT)/PS2MAX/files: FILES.ELF and its game.ini, for
-# <device>/PS2MAX/files/
+# what an app on the shell's drawing links of the shell (below, app)
 FILES_SRCS = draw surface font dither video settings_store toast devlist
-FILES_OBJS = $(FILES_SRCS:%=$(OUT)/obj/%.o) $(OUT)/obj/font_bin.o $(ZSRCS:%=$(OUT)/obj/zlib/%.o) $(OUT)/obj/files.o
-$(OUT)/obj/files.o: $(HERE)/files/files.c
-	@mkdir -p $(dir $@)
-	$(CC) $(SCFLAGS) -I$(HERE)/src -c $< -o $@
-$(OUT)/files.elf: $(FILES_OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LIBC_LIBS)
-	$(call link,$@,$(MX_CRT0) $(FILES_OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(LIBC_LIBS))
-$(OUT)/PS2MAX/files/FILES.ELF: $(OUT)/files.elf $(HERE)/files/game.ini
-	@mkdir -p $(dir $@)
-	$(LLVM)/llvm-strip -o $@ $<
-	cp $(HERE)/files/game.ini $(dir $@)
-files: $(OUT)/PS2MAX/files/FILES.ELF
-
-# Media, an app of the shell (media/media.c, in its Media section): photos,
-# videos and music, as Files on the shell's drawing
-MEDIA_OBJS = $(FILES_SRCS:%=$(OUT)/obj/%.o) $(OUT)/obj/font_bin.o $(ZSRCS:%=$(OUT)/obj/zlib/%.o) $(OUT)/obj/media.o
-$(OUT)/obj/media.o: $(HERE)/media/media.c
-	@mkdir -p $(dir $@)
-	$(CC) $(SCFLAGS) -I$(HERE)/src -c $< -o $@
-$(OUT)/media.elf: $(MEDIA_OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LIBC_LIBS)
-	$(call link,$@,$(MX_CRT0) $(MEDIA_OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(LIBC_LIBS))
-# one app, one tile: PS2MAX/media with the program, its game.ini and its
-# cover (L1 and R1 between the kinds in it). The cover is a picture kept
-# here: media/cover.png, its .t8 files made of it by hand (tools/mk-cover.py)
-$(OUT)/PS2MAX/media/PLAYER.ELF: $(OUT)/media.elf $(addprefix $(HERE)/media/,game.ini cover.t8 coverhd.t8)
-	@mkdir -p $(dir $@)
-	$(LLVM)/llvm-strip -o $@ $<
-	cp $(addprefix $(HERE)/media/,game.ini cover.t8 coverhd.t8) $(dir $@)
-media: $(OUT)/PS2MAX/media/PLAYER.ELF
 
 # An app of another project on the shell's drawing, font, video mode and
 # notifications (as Files): APP=<name> APP_SRCS=<its .c files, absolute>
@@ -149,17 +131,13 @@ $(OUT)/app/$(APP).elf: $(APP_ALL) $(MXGL_OBJS) $(HLSL_OBJS) $(MX_LIB) $(MX_CRT0)
 app: $(OUT)/app/$(APP).elf
 endif
 
-# MXSTORE, the store of mx OS (store/, an app in the shell's Apps section;
-# its index: ps2max32/store): the shell's drawing as Files, HTTPS by
-# mbedTLS (libs/mbedtls, store/src/mbedtls_user.h). $(OUT)/PS2MAX/mxstore:
-# MXSTORE.ELF and its game.ini, for <device>/PS2MAX/mxstore/. store/Makefile
-# makes its network tests (tlstest.elf, wget.elf)
+# The store (store/src, its index: ps2max32/store), the shell's downloader's
+# part: HTTPS by mbedTLS (libs/mbedtls, store/src/mbedtls_user.h).
+# store/Makefile makes its network tests (tlstest.elf, wget.elf)
 MBEDTLS ?= $(PS2MAX)/libs/mbedtls
 STORE_CFLAGS = -I$(HERE)/store/src -I$(MBEDTLS)/include -DMBEDTLS_USER_CONFIG_FILE='"mbedtls_user.h"'
 STORE_MBEDTLS = $(patsubst %.c,$(OUT)/obj/mbedtls/%.o,$(notdir $(wildcard $(MBEDTLS)/library/*.c)))
-STORE_SRCS = store catalog fetch install unpack awrite https port
-STORE_OBJS = $(FILES_SRCS:%=$(OUT)/obj/%.o) $(OUT)/obj/tile.o $(OUT)/obj/font_bin.o $(ZSRCS:%=$(OUT)/obj/zlib/%.o) \
-             $(OUT)/obj/zlib/crc32.o $(STORE_SRCS:%=$(OUT)/obj/store/%.o) $(OUT)/obj/store/roots.o $(STORE_MBEDTLS)
+DL_SRCS = dl sdev catalog fetch install unpack awrite https port
 $(OUT)/obj/mbedtls/%.o: $(MBEDTLS)/library/%.c $(HERE)/store/src/mbedtls_user.h
 	@mkdir -p $(dir $@)
 	$(CC) $(SCFLAGS) $(STORE_CFLAGS) -I$(MBEDTLS)/library -c $< -o $@
@@ -173,14 +151,13 @@ $(OUT)/obj/store/roots.o: $(HERE)/store/src/roots.S $(OUT)/store-roots.pem $(HER
 	@mkdir -p $(dir $@)
 	cp $(OUT)/store-roots.pem $(OUT)/obj/store/roots.pem
 	$(CC) $(CFLAGS) -Wa,-I$(OUT)/obj/store -Wa,-I$(HERE)/store/src -c $< -o $@
-$(OUT)/mxstore.elf: $(STORE_OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LIBC_LIBS)
-	$(call link,$@,$(MX_CRT0) $(STORE_OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(LIBC_LIBS))
-$(OUT)/PS2MAX/mxstore/MXSTORE.ELF: $(OUT)/mxstore.elf $(HERE)/store/game.ini
-	@mkdir -p $(dir $@)
-	$(LLVM)/llvm-strip -o $@ $<
-	cp $(HERE)/store/game.ini $(dir $@)
-store: $(OUT)/PS2MAX/mxstore/MXSTORE.ELF
--include $(STORE_OBJS:.o=.d)
+
+# the shell and its downloader (src/dl.h): the store's worker without its
+# screens (store/src), HTTPS by mbedTLS
+DL_OBJS = $(DL_SRCS:%=$(OUT)/obj/store/%.o) $(OUT)/obj/store/roots.o $(OUT)/obj/zlib/crc32.o $(STORE_MBEDTLS)
+$(OUT)/mxshell.elf: $(OBJS) $(DL_OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LIBC_LIBS)
+	$(call link,$@,$(MX_CRT0) $(OBJS) $(DL_OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(LIBC_LIBS))
+-include $(DL_OBJS:.o=.d)
 
 # The shell as the store installs it: PS2MAX/mxshell (the setting shell.path
 # names it; mx-os.md, "The shell")
@@ -189,11 +166,10 @@ $(OUT)/PS2MAX/mxshell/MXSHELL.ELF: $(OUT)/MXOS/MXSHELL.ELF $(HERE)/src/game.ini
 	cp $< $@
 	cp $(HERE)/src/game.ini $(dir $@)
 
-# The store's packages (ps2max32/store docs/index-format.md, "The package"):
-# <id>/ with the program and its game.ini, for mxshell (MXSHELL), files
-# (Files), media (Media) and mxstore (MXSTORE: the store updates itself).
-# The CI releases them on a tag v*
-PACKAGES = mxshell/MXSHELL.ELF files/FILES.ELF media/PLAYER.ELF mxstore/MXSTORE.ELF
+# The store's package (ps2max32/store docs/index-format.md, "The package"):
+# mxshell/ with MXSHELL.ELF and its game.ini (Files, Media and the store are
+# in it). The CI releases it on a tag v*
+PACKAGES = mxshell/MXSHELL.ELF
 package: $(foreach p,$(PACKAGES),$(OUT)/$(firstword $(subst /, ,$(p)))-ps2max.zip)
 define package_zip
 $(OUT)/$(1)-ps2max.zip: $(OUT)/PS2MAX/$(2)
@@ -202,20 +178,6 @@ $(OUT)/$(1)-ps2max.zip: $(OUT)/PS2MAX/$(2)
 endef
 $(foreach p,$(PACKAGES),$(eval $(call package_zip,$(firstword $(subst /, ,$(p))),$(p))))
 .PHONY: package
-
-# Media on PCSX2 with the samples in build/pcsx2-test/Media
-# (tools/media-samples.sh makes them): a picture after MEDIA_FRAMES frames
-# (MEDIA_ARGS: kind=photo|video|music dev=host path=<dir> sel=<n> open
-# keys=<buttons> mode=<video mode>; media/media.c says more). PCSX2 shows
-# no 720p (no vblanks): 1080i or the SD modes
-MEDIA_FRAMES ?= 300
-media-shot:
-	@test -n "$(RUNNER)" || { echo "make media-shot: set RUNNER (see the Makefile)"; exit 2; }
-	@test -d $(PS2MAX)/build/pcsx2-test/Media || { echo "make media-shot: no samples: tools/media-samples.sh $(PS2MAX)/build/pcsx2-test"; exit 2; }
-	$(MAKE) MX_TARGET=standalone media
-	cp $(PS2MAX)/build/apps/mxshell-sa/media.elf $(PS2MAX)/build/pcsx2-test/media.elf
-	echo "shot=$(MEDIA_FRAMES) $(MEDIA_ARGS)" > $(PS2MAX)/build/pcsx2-test/media.txt
-	PCSX2_RENDERER=sw $(RUNNER) $(PS2MAX)/build/pcsx2-test/media.elf 60
 
 # The home button on PCSX2 (kernel version 64): the shell (the MXOS build)
 # as the front's manager, a stand-in game that presses home twice (fakegame
@@ -234,14 +196,6 @@ home-test: all fakegame
 	MXLOAD="host:MXSHELL.ELF dev=hostonly launch hometest" MXSWAPCFG="host:mxos.swp 64" PCSX2_EE=interp PCSX2_RENDERER=sw \
 	  $(RUNNER) $(PS2MAX)/build/pcsx2-test/mxk-home.elf 60
 
-# Files on PCSX2: a picture (FILES_ARGS: dev=<n>|<name> path=<dir> sel=<n> mark=<n> menu keys)
-files-shot:
-	@test -n "$(RUNNER)" || { echo "make files-shot: set RUNNER (see the Makefile)"; exit 2; }
-	$(MAKE) MX_TARGET=standalone files
-	cp $(PS2MAX)/build/apps/mxshell-sa/files.elf $(PS2MAX)/build/pcsx2-test/files.elf
-	echo "shot=$(SHOT_FRAMES) $(FILES_ARGS)" > $(PS2MAX)/build/pcsx2-test/files.txt
-	PCSX2_RENDERER=sw $(RUNNER) $(PS2MAX)/build/pcsx2-test/files.elf 240
-
 # a picture on PCSX2: ARGS for more (screen=hub, screen=settings, right=<n>, note)
 # RUNNER: a command that starts an ELF in PCSX2 (headless) and stops it at
 # the end marker "@@PS2TEST_END@@ status=N"; args: the ELF, a timeout in s
@@ -258,4 +212,4 @@ font:
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all standalone shot font clean fakegame usbcopy files files-shot media media-shot home-test store
+.PHONY: all standalone shot font clean fakegame fakeconv usbcopy home-test

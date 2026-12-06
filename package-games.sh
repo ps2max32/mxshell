@@ -63,7 +63,7 @@ echo "$GAMES" | while IFS='|' read -r id title year type elf dirs desc; do
   {
     printf '[game]\ntitle=%s\nyear=%s\ntype=%s\nelf=%s.elf\ncover=%s\ndescription=%s\n' \
       "$title" "$year" "$type" "$id" "$cover" "$desc"
-    [ -n "$own" ] && grep -E '^(args|data|saves)=' "$own" || true
+    [ -n "$own" ] && grep -E '^(args|data)=' "$own" || true
   } > "$ROOT/$id/game.ini"
 done
 

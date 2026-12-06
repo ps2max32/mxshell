@@ -1,8 +1,9 @@
 /* Installing a program (apps/mxstore docs/index-format.md, "The package"),
-   on the worker thread: the package to <device>/PS2MAX/.store/<id>.zip,
-   its size and SHA-256 checked against the index, then unpacked into
+   on the worker thread, in two of its jobs: fetch_entry, the package to
+   <device>/PS2MAX/.store/<id>.zip (a data entry's: <id>.dat), its size and
+   SHA-256 checked against the index; then install_entry, unpacked into
    <device>/PS2MAX/<id>/, and its game.ini written from the index's section
-   with the package's elf=, args=, saves=; the cover beside it.
+   with the package's elf=, args=; the cover beside it.
 
    What the store wrote is listed in PS2MAX/<id>/.store (the version, the
    files): an update removes the files the new version no longer has,
@@ -55,6 +56,8 @@ static const char *dir_of(const char *id) {
 static void path_of(char *out, int len, int dev, const char *id, const char *file) {
   mx_snprintf(out, len, "%s/%s%s%s", sdevs[dev].base, dir_of(id), file ? "/" : "", file ? file : "");
 }
+
+void install_path(char *out, int len, int dev, const char *id, const char *file) { path_of(out, len, dev, id, file); }
 
 static int record_read(int dev, const char *id, struct record *r) {
   char p[128];
@@ -293,7 +296,7 @@ static int unpack_one(int zfd, u32 local, u32 method, u32 csize, u32 usize, u32 
   return r;
 }
 
-/* ---- game.ini: the index's section, the package's elf=, args=, saves=, data=, setup=, setup_args=, versions= ---- */
+/* ---- game.ini: the index's section, the package's elf=, args=, data=, setup=, setup_args=, versions= ---- */
 static const char *ini_get(const char *ini, const char *key, char *out, u32 n) {
   u32 l = (u32)strlen(key);
   for (const char *s = ini; s && *s;) {
@@ -375,8 +378,6 @@ static int write_ini(int dev, const struct entry *e, const char *pkg) {
     PUT("elf=%s.elf\n", e->id);
   if (pkg && ini_get(pkg, "args", v, sizeof v))
     PUT("args=%s\n", v);
-  if (pkg && ini_get(pkg, "saves", v, sizeof v))
-    PUT("saves=%s\n", v);
   if (pkg && ini_get(pkg, "data", v, sizeof v))
     PUT("data=%s\n", v);
   if (pkg && ini_get(pkg, "setup", v, sizeof v))
@@ -437,14 +438,38 @@ static int download(const struct entry *e, const char *path) {
   return 0;
 }
 
-/* a data entry: its archive to PS2MAX/.store/, unpacked into its data
-   directory (unpack.c), the archive removed. Nothing is recorded: what is
-   there is the user's from then on (needs= says whether it is there) */
-static int install_data(struct entry *e, int dev) {
+void archive_path(char *out, int len, const struct entry *e, int dev) {
+  mx_snprintf(out, len, "%s/.store/%s.%s", sdevs[dev].base, e->id, e->kind == K_DATA ? "dat" : "zip");
+}
+
+/* the archive, downloaded and checked, waits in .store/ for install_entry */
+int fetch_entry(int ei, int dev) {
+  struct entry *e = &entries[ei];
+  if (e->kind != K_DATA) {
+    if (e->update != U_NONE)
+      return fail("mx OS's own parts are installed from the PC for now");
+    /* a copy put there by hand (no .store) is the user's: replaced only
+       when they said so */
+    struct record r = {0};
+    char gi[128];
+    path_of(gi, sizeof gi, dev, e->id, "game.ini");
+    if (record_read(dev, e->id, &r) < 0 && exists(gi) && !job.replace)
+      return fail("A copy put there by hand: not replaced");
+  }
   char arc[128];
-  mx_snprintf(arc, sizeof arc, "%s/.store/%s.dat", sdevs[dev].base, e->id);
+  archive_path(arc, sizeof arc, e, dev);
   if (download(e, arc))
     return -1;
+  job.phase = PH_DONE;
+  return 0;
+}
+
+/* a data entry: its archive unpacked into its data directory (unpack.c),
+   the archive removed. Nothing is recorded: what is there is the user's
+   from then on (needs= says whether it is there) */
+static int install_data(struct entry *e, int dev) {
+  char arc[128];
+  archive_path(arc, sizeof arc, e, dev);
   job.phase = PH_UNPACK, job.kb = 1;
   int r = unpack_data(e, dev, arc);
   mx_fio_remove(arc);
@@ -479,22 +504,9 @@ int install_entry(int ei, int dev) {
   struct entry *e = &entries[ei];
   if (e->kind == K_DATA)
     return install_data(e, dev);
-  if (e->update != U_NONE)
-    return fail("mx OS's own parts are installed from the PC for now");
-  /* a copy put there by hand (no .store) is the user's: replaced only when
-     they said so */
-  {
-    struct record r = {0};
-    char gi[128];
-    path_of(gi, sizeof gi, dev, e->id, "game.ini");
-    if (record_read(dev, e->id, &r) < 0 && exists(gi) && !job.replace)
-      return fail("A copy put there by hand: not replaced");
-  }
   char zip[128];
-  mx_snprintf(zip, sizeof zip, "%s/.store/%s.zip", sdevs[dev].base, e->id);
-  if (download(e, zip))
-    return -1;
-  if (!strcmp(e->id, "mxstore"))
+  archive_path(zip, sizeof zip, e, dev);
+  if (!strcmp(e->id, "mxstore") || !strcmp(e->id, "mxshell"))
     pin_self();
   int r;
 

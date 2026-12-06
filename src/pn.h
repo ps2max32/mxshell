@@ -163,6 +163,7 @@ float text_mid(int size); /* line middle to baseline, in units */
 #define SYM_CIRCLE "\x02"
 #define SYM_SQUARE "\x03"
 #define SYM_TRIANGLE "\x04"
+#define SYM_DOWNLOAD "\x06" /* FONT_SMALL only */
 #define DOT " \x05 " /* the middle dot between parts */
 
 /* the 3D layer (tile.c): a perspective in which, at the depth of the
@@ -185,26 +186,39 @@ void d_tile_reflection(const struct tile_look *t);
 /* ---- the games (games.c) ---- */
 #define MAX_GAMES 64
 struct game {
-  char dir[32], title[48], year[8], type[24], elf[48], args[96], desc[160], cover[32], cover_hd[32], saves[48], data[48];
+  char dir[32], title[48], year[8], type[24], elf[48], args[96], desc[160], cover[32], cover_hd[96], data[48];
   /* setup=: a program started before the game, each time (it says quickly
      when there is nothing to do): status 0 starts the game, 2 (stopped by
      the user) goes back quietly; its arguments setup_args= ({data} as in args=) */
   char setup[32], setup_args[96];
   /* versions=: its data in more than one version (games.c, game_vers) */
   char versions[160];
+  /* converted=: what its setup= program makes next to it (the converted
+     data, Options): paths in its directory, "*" a directory of any name */
+  char converted[96];
   u32 base;  /* a colour from the title, for a tile without a cover */
   int tex;   /* the cover's texture, 0 none */
   float tex_v; /* the part of its height the cover takes */
   u32 size_kb;
   u8 sec;    /* the section it is shown in (game.ini: section=apps), SEC_GAMES */
   u8 order;  /* game.ini order=<n>: by it first (0 without), then by title */
+  /* not installed: from the store's index (storeshelf.c), dir is its id;
+     shown after the installed ones of its section, dimmed */
+  u8 store;
+  char version[16];
+  /* installed, and the store has a newer version: upd_version (C4) */
+  u8 upd;
+  char upd_version[16];
+  u8 builtin; /* the shell's own page: BI_FILES, BI_MEDIA, BI_DOWNLOADS (no ELF, no folder) */
 };
+enum { BI_NONE, BI_FILES, BI_MEDIA, BI_DOWNLOADS };
 /* Home's sections (L1 and R1 go through them): what a program is, and Settings */
 /* (Emulation gets a section of its own when there are emulators to show
    there: until then section=emulation is shown in Apps) */
 enum { SEC_GAMES, SEC_APPS, SEC_SETTINGS, NSECS };
 extern const char *const sec_name[NSECS];
 extern int home_sec;
+extern int home_store; /* Home shows the store's shelf of its section (the Store tile) */
 extern struct game games[MAX_GAMES];
 extern int ngames;
 /* the storage devices (devlist.c): the kernel's list (<mx/dev.h>, kernel
@@ -235,6 +249,53 @@ extern int games_searching;
 extern int host_only;                              /* tests: host: alone */
 const char *game_root(int i);                      /* "usb0:" */
 int games_find(const char *root, const char *dir); /* the game again after a search, -1 gone */
+/* storeshelf.c: the store's programs that are not installed after the
+   installed ones (again after a search, and when the downloader's index
+   changed); the downloader's state of a program */
+void games_add(const struct game *g, int dev); /* sorted in, as a search does */
+void store_shelf_step(void);   /* the main loop's, each frame */
+void store_shelf_merge(void);  /* after a search */
+void store_shelf_wait(void);   /* tests: the index there before the first search */
+/* what the downloader does with program id: a phrase for its button
+   ("Queued: 2nd", "Downloading 38%"), 0 nothing; *pct 0..1 or -1 */
+const char *store_job_state(const char *id, float *pct);
+struct dl_item;
+float store_item_frac(const struct dl_item *it); /* 0..1 across its phases */
+int store_installing(const char *id); /* a first install of it in the queue (its data after it) */
+int store_install(int g);       /* game g (store) into the queue: 0, else a toast says why */
+int store_busy(void);          /* the downloader has jobs */
+void store_game_runs(int on);  /* a game in front or not: converting waits (C7) */
+int store_proc_ended(int proc, int status); /* the event thread: 1 when it was the converter */
+int store_wants_time(void);    /* it has work: the shell gives it time each frame */
+/* the downloader's queue (dl.h) as last read, and the jobs that ended */
+struct dl_queue;
+const struct dl_queue *store_queue(void);
+const struct dl_queue *store_ended(void);
+void store_watch(void);        /* this frame: the queue is on the screen (read it often) */
+void store_poll_now(void);     /* the queue again at the next step */
+/* the store's data for a game: the k-th of its versions that a data entry
+   of the index brings (the entry's id, the version's name, the file that
+   shows it is there); 0 past the last or without the index */
+int store_data(const char *game, int k, const char **id, const char **name, const char **file);
+int store_game_of(const char *id);       /* its tile: the installed one, else the store's; -1 */
+const char *store_title(const char *id);
+/* updates (C4): game g's into the queue (the hub's square); mx OS's own
+   (Settings > System): the shell's version installed and the index's, 1
+   when that one is newer; the shell's update into the queue */
+int store_update(int g);
+int store_shell_versions(char *have, u32 hn, char *want, u32 wn);
+int store_shell_update(void);
+void store_check(void);  /* look for updates now (DL_CHECK) */
+void store_index_text(char *s, u32 n); /* the store's state in words */
+int store_cancel(const char *id); /* its job out of the queue (or stopped) */
+extern const char *shell_self; /* argv[0] (main.c) */
+/* Downloads (downloads.c): the shell's page, the quick menu (SELECT) over any screen */
+void downloads_open(void);
+void downloads_draw(void);
+void downloads_input(void);
+void downloads_summary(char *s, u32 n); /* the queue in a line */
+void tray_downloads(float *x, float cy); /* the tray's count (tray.c calls it) */
+void home_focus_on(int g); /* Home's focus on game g (its section) */
 void games_textures(void); /* the covers as textures (after a game, again) */
 void games_textures_free(void);
 /* start game i beside the shell (mx_proc_spawn): its process, or -1 */
@@ -253,6 +314,7 @@ int game_ver_pick(int i, const struct gver *v, int n);   /* the one to start, -1
 int game_ver_next(int i, const struct gver *v, int n, int cur); /* the next one there after cur */
 void game_ver_save(int i, const char *word);             /* <game>/.version */
 int game_ver_there(const struct gver *v, int n);         /* how many are there */
+int game_has_file(int i, const char *f);                 /* its data folder has f */
 int hub_ask(int g); /* Play: 1 when the hub asks which version first (hub.c) */
 /* a game paused behind the shell by the home button:
    its index in games, -1 none; game_close ends it (main.c) */
@@ -266,9 +328,8 @@ void toast(int kind, const char *title, const char *text, int urgent);
 void toast_draw(void);
 void toast_step(void);
 int toast_dismiss(void); /* an urgent one waiting for a button: 1 if taken */
+int toast_busy(void);    /* a card shown or moving */
 void notes_poll(void);   /* the kernel's new notifications as cards */
-int toast_action(void);  /* the lit card's action (MX_NOTIFY_ACTION_*), 0 none */
-void toast_done(void);   /* the lit card away */
 void notes_boot_done(void); /* the boot screen is over: the quiet start ends soon */
 void ram_step(void);     /* the swap file's card: there while MXOS has none */
 
@@ -281,19 +342,43 @@ void cfg_load(void);
 void cfg_save(void);
 
 /* ---- screens ---- */
-enum { SCR_BOOT, SCR_HOME, SCR_HUB, SCR_SETTINGS, SCR_LAUNCH, SCR_DITHER, SCR_GAMEPADS };
+enum { SCR_BOOT, SCR_HOME, SCR_HUB, SCR_SETTINGS, SCR_LAUNCH, SCR_DITHER, SCR_GAMEPADS, SCR_DOWNLOADS, SCR_OPTIONS,
+       SCR_FILES, SCR_MEDIA };
+/* Files and Media, pages of the shell (C6: files/files.c, media/media.c
+   built with SHELL_PAGE): their tiles in Apps are the shell's own */
+void files_page_open(void);
+void files_page_step(void);
+void files_page_draw(void);
+void files_leave(void);
+void media_page_open(void);
+void media_page_step(void);
+void media_page_draw(void);
+void media_leave(void);
+int media_animating(void);    /* a video, the music's progress: frames */
+int settings_animating(void); /* a tried video mode counting down */
+void shell_changed(void);     /* something to show: frames for a moment (main.c) */
+/* a program started as a game is (main.c), from a page: its exit status
+   (-1: it did not start); back on the page back after it */
+int shell_run(const char *path, int back);
+/* a game's Options (options.c, the page's triangle): Data, Version,
+   Converted data, Delete */
+void options_open(int g);
+void options_draw(void);
+void options_input(void);
+void tree_remove(const char *path, int depth); /* a folder and all in it (options.c) */
 extern int screen;
 extern u32 ticks;
 extern u32 pad_pressed, pad_held;
 void home_draw(void);
 void home_input(void);
 void home_enter(void);
-void home_focus_rect(float r[4]);
 /* Home with the game's hub k (0 .. 1) of the way in: the lit tile on its
    way to slab, the rest fading (hub.c) */
 void home_scene(float k, const struct tile_look *slab);
 u32 home_focus_colour(void);
 void hub_draw(void);
+void hub_open(int g);  /* at once, without its way in */
+void hub_reset(void); /* after a start: entered again next time */
 void hub_input(void);
 void settings_draw(void);
 void settings_input(void);
@@ -317,7 +402,7 @@ long long clock_utc_of(const struct mx_tm *local); /* the zone's and summer time
 int clock_now(struct mx_tm *tm);                   /* the local time; -1 if not known */
 void clock_hm(const struct mx_tm *tm, char *s, unsigned n); /* "14:05" or "2:05 PM" */
 int clock_text(char *s, unsigned n);                 /* the clock now; -1 if not known */
-void settings_goto(int page, int swap_row); /* a page open (a notification's action) */
+void settings_goto(int page, int swap_row); /* a page open (tests: page=) */
 void video_apply(void);
 void boot_draw(void);
 /* dithering into 16 bits (dither.c) */

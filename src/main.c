@@ -37,6 +37,7 @@
 #include <GL/gl.h>
 #include <mx/debug.h>
 #include <mx/frame.h>
+#include <mx/display.h>
 #include <mx/loader.h>
 #include <mx/dev.h>
 #include <mx/notify.h>
@@ -49,12 +50,15 @@
 #include <mx/pad.h>
 #include <mx/sif.h>
 #include <mx/thread.h>
+#include <mx/time.h>
 #include <stdlib.h>
 #include <mx/setting.h>
 #include <string.h>
 
 #include "mxgl.h"
 #include "pn.h"
+#include "dl.h"
+extern char dlc_args[96];
 
 /* the shell waits in memory while a game runs: a core of its own */
 MX_CORE_HEAP(512 << 10);
@@ -71,8 +75,10 @@ void status_draw(void) {
   int active = screen == SCR_SETTINGS ? SEC_SETTINGS : home_sec;
   for (int i = 0; i < NSECS; i++) {
     int on = i == active;
-    float w = d_text_w(FONT_BODY, sec_name[i]);
-    d_text(FONT_BODY, x, TOP, sec_name[i], argb(on ? C_WHITE : C_FAINT, 1));
+    char name[24];
+    mx_snprintf(name, sizeof name, on && home_store && screen != SCR_SETTINGS ? "%s" DOT "Store" : "%s", sec_name[i]);
+    float w = d_text_w(FONT_BODY, name);
+    d_text(FONT_BODY, x, TOP, name, argb(on ? C_WHITE : C_FAINT, 1));
     if (on) {
       d_glow(x + w / 2, TOP + 12, 8, 5, argb(C_LAMP, 0.6f));
       d_rect(x + w / 2 - 2, TOP + 10, x + w / 2 + 2, TOP + 14, argb(C_LAMP, 1), argb(C_LAMP, 1));
@@ -122,29 +128,29 @@ void boot_draw(void) {
 }
 
 /* ---- starting a game ----
-   The lit tile goes to the middle of the screen as a poster (the hub's
-   slab, upright and larger) while the rest of the shelf goes dark; a line
-   under it fills while the game is made ready; then black, and the game */
-#define LAUNCH_T 1.05f
+   The page it was started from (Home or the game's page) fades to black,
+   then the display goes off and the game is started (the kernel loads it;
+   the shell has no measure of that to show) */
+#define LAUNCH_T 0.3f
+static int launch_from = SCR_HOME;
 static void launch_draw(void) {
   float t = (float)(ticks - screen_at) * frame_dt;
-  float k = clampf(t / 0.45f, 0, 1);
-  k = k * k * (3 - 2 * k);
-  struct tile_look poster;
-  memset(&poster, 0, sizeof poster);
-  poster.h = 470, poster.w = 470 / 1.41f;
-  poster.x = (SCR_W - poster.w) / 2, poster.y = 84;
-  poster.lit = 1, poster.fade = 1;
-  home_scene(k, &poster);
+  if (launch_from == SCR_HUB)
+    hub_draw();
+  else
+    home_scene(0, 0);
   d_begin_2d();
-  float p = clampf((t - 0.4f) / 0.5f, 0, 1), lw = 300, lx = (SCR_W - lw) / 2, ly = 596;
-  if (k > 0.99f) {
-    d_bar(lx, ly, lx + lw, ly + 3, p, C_LAMP, 1);
-    d_glow(lx + lw * p, ly + 1.5f, 14, 10, argb(C_LAMP, 0.5f));
-  }
-  float b = clampf((t - 0.9f) / 0.15f, 0, 1);
-  if (b > 0)
-    d_rect(0, 0, SCR_W, SCR_H, argb(C_INK, b), argb(C_INK, b));
+  float a = clampf(t / LAUNCH_T, 0, 1);
+  a = a * a * (3 - 2 * a);
+  d_rect(0, 0, SCR_W, SCR_H, argb(C_INK, a), argb(C_INK, a));
+}
+
+/* the display off (PMODE's circuits), after the last frame, black: nothing
+   of the shell's GS memory shows until the program sets its own display.
+   mxgl_resume (shell_back) sets the shell's again. */
+static void display_off(void) {
+  static struct mx_display off;
+  mx_display_apply(&off);
 }
 
 /* The home button: the shell starts a game beside it (mx_proc_spawn) and
@@ -195,6 +201,8 @@ static void ev_thread(void *arg) {
       ev_notes = 1;
     else if (e.type == MX_EVENT_SETTING)
       ev_settings = 1;
+    else if (e.type == MX_EVENT_END && store_proc_ended((int)e.proc, e.status))
+      ; /* the downloader's converter: passed on (storeshelf.c) */
     else if (e.type == MX_EVENT_HOME || e.type == MX_EVENT_END) {
       int k = 0;
       while (k < EV_KEEP - 1 && ev_kept[k].proc)
@@ -264,13 +272,19 @@ static void game_away(int id, int g, int st) {
     run_id = id, run_game = g;
     mx_printf("mxshell: home: %s paused\n", run_name);
     home_count++, home_at = ticks;
-    screen = SCR_HUB;
+    /* its page: Resume, Close, Options */
+    if (g >= 0) {
+      home_focus_on(g);
+      hub_open(g);
+    } else
+      screen = SCR_HOME;
     return;
   }
   /* an app (the store, Files) may have put programs on a device or taken
      them away: the shelf is read again */
   int app = g >= 0 && g < ngames && games[g].sec == SEC_APPS;
   run_id = 0, run_game = -1;
+  store_game_runs(0); /* converting goes on */
   screen = SCR_HOME;
   game_ended(run_name, st);
   if (app && !games_searching)
@@ -303,6 +317,7 @@ void game_close(void) {
   run_id = 0, run_game = -1;
   if (mx_proc_kill(id, 0) == 0)
     game_wait(id);
+  store_game_runs(0);
   video_apply();
   input_wait = 1;
 }
@@ -311,6 +326,19 @@ static void launch(void) {
   int g = focus_game();
   if (g < 0)
     return;
+  /* the shell's own pages: opened, a paused game stays */
+  if (games[g].builtin == BI_FILES) {
+    files_page_open();
+    return;
+  }
+  if (games[g].builtin == BI_MEDIA) {
+    media_page_open();
+    return;
+  }
+  if (games[g].builtin == BI_DOWNLOADS) {
+    downloads_open();
+    return;
+  }
   if (run_id && g == run_game) {
     game_resume();
     return;
@@ -323,7 +351,10 @@ static void launch(void) {
   }
   strncpy(run_name, games[g].title, sizeof run_name - 1), run_name[sizeof run_name - 1] = 0;
   strcpy(run_dir, games[g].dir), strcpy(run_root, game_root(g));
+  store_game_runs(1); /* converting waits while it runs (and its setup= makes its own data) */
   shell_away();
+  display_off();
+  hub_reset();
   /* what stays of the shell beside the game: its pinned frames (the
      kernel's are counted too) */
   struct mx_mem_pressure mp;
@@ -344,6 +375,42 @@ static void launch(void) {
   }
   id = game_launch(g);
   game_away(id, g, id > 0 ? game_wait(id) : -1);
+}
+
+int shell_run(const char *path, int back) {
+  if (run_id) {
+    char m[56];
+    mx_snprintf(m, sizeof m, "%s", run_name);
+    game_close();
+    toast(N_INFO, "Closed", m, 0);
+  }
+  const char *b = strrchr(path, '/');
+  b = b ? b + 1 : strchr(path, ':') ? strchr(path, ':') + 1 : path;
+  mx_snprintf(run_name, sizeof run_name, "%s", b);
+  run_dir[0] = run_root[0] = 0;
+  store_game_runs(1);
+  static char args[256], dir[160];
+  mx_snprintf(args, sizeof args, "%s", path);
+  /* in its own directory */
+  mx_snprintf(dir, sizeof dir, "%s", path);
+  char *s = strrchr(dir, '/');
+  if (!s)
+    s = strchr(dir, ':');
+  if (s)
+    s[1] = 0;
+  else
+    dir[0] = 0;
+  shell_away();
+  display_off();
+  int id = mx_proc_spawn_in(dir, 1, args, (u32)strlen(args) + 1, 0);
+  if (id > 0)
+    mx_front_give(id);
+  int st = id > 0 ? game_wait(id) : -1;
+  game_away(id, -1, st);
+  /* back on the page it was started from (paused: Home) */
+  if (st != AT_HOME)
+    screen = back;
+  return st;
 }
 
 /* a crash is the kernel's notification */
@@ -381,15 +448,6 @@ static void news(void) {
   }
 }
 
-/* triangle on a card with an action: its page */
-static void note_action(void) {
-  int a = toast_action();
-  if (!a || screen == SCR_LAUNCH)
-    return;
-  toast_done();
-  settings_goto(a == MX_NOTIFY_ACTION_PADS ? P_PADS : P_STORAGE, a == MX_NOTIFY_ACTION_SWAP);
-}
-
 static void read_pad(void) {
   pad_pressed = pad_held = 0;
   if (!pad_on)
@@ -402,10 +460,6 @@ static void read_pad(void) {
       pad_pressed = 0;
     else
       input_wait = 0;
-  }
-  if (pad_pressed & MX_PAD_TRIANGLE && toast_action()) {
-    note_action();
-    pad_pressed = 0;
   }
   if (pad_pressed && toast_dismiss())
     pad_pressed = 0;
@@ -467,8 +521,68 @@ static u32 press_mask(const char *s) {
   return m;
 }
 
+/* tests: the end; the downloader stopped first (the kernel prints the end
+   marker once no process of the test runs) */
+static void test_end(int st) {
+  dlc_stop();
+  MX_TEST_END(st);
+}
+
+/* tests: dl=<id>: the program installed by the downloader, the queue
+   followed until it is done */
+static const char *dl_test;
+static u32 dl_test_seen = ~0u;
+static int dl_test_job;
+static void dl_test_end(int st) {
+  dlc_stop();
+  MX_TEST_END(st);
+  mx_exit(st);
+}
+static void dl_test_step(void) {
+  struct dl_index x;
+  if (!dl_test_job) {
+    if (dlc_index(&x) || x.state == DL_IX_LOADING || x.state == DL_IX_NONE)
+      return;
+    if (x.state == DL_IX_FAILED) {
+      mx_printf("mxshell: dl test: FAILED: no index: %s: %s\n", x.title, x.message);
+      dl_test_end(1);
+    }
+    char why[60];
+    dl_test_job = dlc_add(dl_test, DL_W_INSTALL, 0, why, sizeof why);
+    mx_printf("mxshell: dl test: index %u at %s, %s: job %d %s\n", x.seq, x.base, dl_test, dl_test_job, why);
+    if (dl_test_job <= 0)
+      dl_test_end(1);
+    return;
+  }
+  struct dl_queue q;
+  if (dlc_queue(&q))
+    return;
+  for (u32 i = 0; i < q.got; i++)
+    if (q.item[i].job == dl_test_job) {
+      u32 k = q.item[i].phase * 1000 + (q.item[i].total ? q.item[i].done * 10 / q.item[i].total : 0);
+      if (k != dl_test_seen)
+        mx_printf("mxshell: dl test: job %d phase %u %u/%u %u KB/s\n", dl_test_job, q.item[i].phase,
+                  q.item[i].done, q.item[i].total, q.item[i].rate);
+      dl_test_seen = k;
+      return;
+    }
+  /* out of the queue: ended; the installs read again changed the index's number */
+  if (dlc_index(&x))
+    return;
+  mx_printf("mxshell: dl test: job %d ended, index %u\n", dl_test_job, x.seq);
+  dl_test_end(0);
+}
+
+static int queue_pause, opt_test;
+static u32 changed_at;
+void shell_changed(void) { changed_at = ticks; }
+static const char *queue_test;
+
 int main(int argc, char **argv) {
-  int page_arg = -1, vlist_arg = 0;
+  if (argc > 1 && !strcmp(argv[1], DL_ARG))
+    return dl_main(argc, argv);
+  shell_self = argv[0];
+  int page_arg = -1, vlist_arg = 0, dl_on = 1, store_wait = 0;
   int shot = 0, right = 0, note = 0, start = SCR_BOOT, go = 0, stats = 0, end = 0, walk = 0, pick = -1;
   cfg_load();
   /* the kernel's events: a game's end, the home button, the hints (none
@@ -550,7 +664,17 @@ int main(int argc, char **argv) {
     } else if (!strncmp(a, "noteat=", 7))
       note_at = (u32)atoi(a + 7);
     else if (!strcmp(a, "dev=hostonly"))
-      cfg_arg("dev.host", "1"), host_only = 1;
+      cfg_arg("dev.host", "1"), host_only = 1, strcat(dlc_args, " dev=hostonly");
+    else if (!strncmp(a, "dlevery=", 8) && strlen(dlc_args) + strlen(a) < sizeof dlc_args) /* tests: the update check's period, s */
+      strcat(dlc_args, " "), strcat(dlc_args, a + 2);
+    else if (!strncmp(a, "base=", 5) && strlen(dlc_args) + strlen(a) + 2 < sizeof dlc_args)
+      strcat(dlc_args, " "), strcat(dlc_args, a);
+    else if (!strcmp(a, "dl=off"))
+      dl_on = 0;
+    else if (!strcmp(a, "storewait"))
+      store_wait = 1;
+    else if (!strncmp(a, "dl=", 3))
+      dl_test = a + 3;
     else if (!strcmp(a, "ask")) {
       extern int hub_ask_test;
       hub_ask_test = 1;
@@ -569,6 +693,14 @@ int main(int argc, char **argv) {
       cfg_arg("video.dither", a + 7);
     else if (!strcmp(a, "screen=home"))
       start = SCR_HOME;
+    else if (!strcmp(a, "screen=downloads"))
+      start = SCR_DOWNLOADS;
+    else if (!strncmp(a, "options=", 8)) /* tests: the focused game's Options, option n (0 Data .. 3 Delete) */
+      start = SCR_OPTIONS, opt_test = atoi(a + 8);
+    else if (!strncmp(a, "queue=", 6)) /* tests: these (id,id,...) into the downloader's queue at the start */
+      queue_test = a + 6;
+    else if (!strcmp(a, "dlpause")) /* tests: the queue paused first */
+      queue_pause = 1;
     else if (!strncmp(a, "set=", 4)) { /* set=<key>=<value>: saved, as Settings does */
       char k[MX_SETTING_KEY];
       const char *eq = strchr(a + 4, '=');
@@ -590,6 +722,26 @@ int main(int argc, char **argv) {
   video_apply();
   dev_seen = pdevs_gen();
   games_search();
+  if (dl_on)
+    dlc_start(argv[0]);
+  if (dl_on && store_wait)
+    store_shelf_wait();
+  if (dl_on && queue_pause) {
+    char why[60];
+    dlc_op(DL_PAUSE, 0, 1, why, sizeof why);
+  }
+  for (const char *q = queue_test; q && *q;) {
+    char id[32], why[60];
+    u32 n = 0;
+    while (*q && *q != ',' && n < sizeof id - 1)
+      id[n++] = *q++;
+    id[n] = 0;
+    if (*q == ',')
+      q++;
+    int conv = !strncmp(id, "convert:", 8); /* tests: queue=convert:<id> converts it */
+    int r = dlc_add(conv ? id + 8 : id, conv ? DL_W_CONVERT : DL_W_INSTALL, 0, why, sizeof why);
+    mx_printf("mxshell: queue %s: %d %s\n", id, r, why);
+  }
   if (note) {
     toast(N_DEVICE, "USB drive ready", "usb0" DOT "8 games", 0);
     toast(N_PAD, "Controller connected", "Port 2", 0);
@@ -598,6 +750,15 @@ int main(int argc, char **argv) {
   for (;;) {
     ticks++;
     read_pad();
+    if (dl_on && !dl_test)
+      store_shelf_step();
+    if (dl_test) {
+      /* no frames: the downloader beside gets the time (on PCSX2's
+         interpreter a frame of the shell's takes all of it) */
+      dl_test_step();
+      mx_sleep_us(500000);
+      continue;
+    }
     for (int i = 0; i < npresses; i++)
       if (presses[i].at == ticks)
         pad_pressed |= presses[i].buttons, pad_held |= presses[i].buttons;
@@ -609,22 +770,13 @@ int main(int argc, char **argv) {
     if (ngames != covered) {
       games_textures();
       covered = ngames;
+      shell_changed();
     }
     if (games_searching && ticks % 15 == 0 && games_step()) {
       games_searching = 0;
+      store_shelf_merge();
       games_textures();
-      /* the start's devices (the kernel gives no cards for those there at
-         its first look): each with its games, once */
-      static int devs_told;
-      if (!devs_told) {
-        devs_told = 1;
-        for (int d = 0; d < ngdevs; d++) {
-          char t[40], m[48];
-          mx_snprintf(t, sizeof t, "%s ready", pdev_name(&gdevs[d]));
-          mx_snprintf(m, sizeof m, "%s" DOT "%d game%s", gdevs[d].root, gdev_games[d], gdev_games[d] == 1 ? "" : "s");
-          toast(N_DEVICE, t, m, 0);
-        }
-      }
+      shell_changed(); /* the shelf changed: drawn */
       /* the paused game's tile again (or none: its device went) */
       if (run_id)
         run_game = games_find(run_root, run_dir);
@@ -652,6 +804,18 @@ int main(int argc, char **argv) {
         }
         else if (start == SCR_DITHER)
           screen = SCR_DITHER;
+        else if (start == SCR_DOWNLOADS)
+          downloads_open();
+        else if (start == SCR_OPTIONS && focus_game() >= 0) {
+          options_open(focus_game());
+          for (int k = 0; k < opt_test; k++) {
+            pad_pressed = MX_PAD_DOWN;
+            options_input();
+          }
+          pad_pressed = MX_PAD_CROSS;
+          options_input();
+          pad_pressed = 0;
+        }
         else
           screen = start;
         start = SCR_BOOT;
@@ -678,6 +842,18 @@ int main(int argc, char **argv) {
     case SCR_HOME:
       home_input();
       break;
+    case SCR_DOWNLOADS:
+      downloads_input();
+      break;
+    case SCR_OPTIONS:
+      options_input();
+      break;
+    case SCR_FILES:
+      files_page_step();
+      break;
+    case SCR_MEDIA:
+      media_page_step();
+      break;
     case SCR_HUB:
       hub_input();
       break;
@@ -694,11 +870,38 @@ int main(int argc, char **argv) {
     if (screen == SCR_LAUNCH && !screen_at)
       screen_at = ticks;
 
+    /* calm: nothing changed for 2 s (no button, no card, no move, no
+       search): no frames, the last one stays on the screen, and the shell
+       sleeps, so what runs beside it (the downloader, the host link) gets
+       the EE. A frame when the clock's minute changes; two a second while
+       the downloader works (its progress) */
+    static u32 calm;
+    static s64 drawn_min;
+    static int was_screen = -1;
+    if (pad_held || pad_pressed || screen != was_screen)
+      changed_at = ticks;
+    was_screen = screen;
+    int busy = ticks - changed_at < 40 /* what a button or a new screen starts moves about 0.6 s */ ||
+               toast_busy() || stats || screen == SCR_BOOT || screen == SCR_LAUNCH ||
+               (screen == SCR_SETTINGS && settings_animating()) || (screen == SCR_MEDIA && media_animating()) ||
+               (back_at && ticks - back_at < 24);
+    calm = busy ? 0 : calm + 1;
+    /* a frame when the clock's minute changes; while the downloader works
+       a few a second (its progress) */
+    int draw = calm == 0 || mx_time() / 60 != drawn_min || (store_busy() && calm % 20 == 0);
+    if (draw)
+      drawn_min = mx_time() / 60;
+    else
+      mx_sleep_us(16000); /* a frame's time free for what runs beside */
+    if (draw) {
     glClearColor((C_INK >> 16 & 255) / 255.0f, (C_INK >> 8 & 255) / 255.0f, (C_INK & 255) / 255.0f, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     static int last = -1;
-    if (screen != last)
+    if (screen != last) {
+      if (screen == SCR_LAUNCH)
+        launch_from = last;
       screen_at = ticks, last = screen;
+    }
     switch (screen) {
     case SCR_BOOT:
       boot_draw();
@@ -721,6 +924,18 @@ int main(int argc, char **argv) {
     case SCR_GAMEPADS:
       gamepads_draw();
       break;
+    case SCR_DOWNLOADS:
+      downloads_draw();
+      break;
+    case SCR_OPTIONS:
+      options_draw();
+      break;
+    case SCR_FILES:
+      files_page_draw();
+      break;
+    case SCR_MEDIA:
+      media_page_draw();
+      break;
     }
     d_begin_2d();
     if (back_at && ticks - back_at < 24) {
@@ -732,6 +947,13 @@ int main(int argc, char **argv) {
       toast_draw();
     mxgl_end_frame();
     mxgl_frame_done();
+    /* a process beside the shell runs only while all of the shell's threads
+       wait (the kernel's scheduler), and a menu that draws each frame (in
+       1080i, beam racing) never does: while the downloader has work, a
+       little of each frame is its */
+    if (dl_on && store_wants_time())
+      mx_sleep_us(3000);
+    }
 
     if (switch_to && *switch_to && switch_every && ticks % switch_every == 0) {
       char m[16];
@@ -755,18 +977,18 @@ int main(int argc, char **argv) {
       else {
         game_close();
         mx_printf("mxshell: hometest: closed, %s\n", run_id ? "still there" : "gone");
-        MX_TEST_END(run_id ? 1 : 0);
+        test_end(run_id ? 1 : 0);
         return 0;
       }
     }
     if (end && ticks == (u32)end) {
-      MX_TEST_END(0);
+      test_end(0);
       return 0;
     }
     if (shot && ticks == (u32)shot) {
       int r = mxgl_screenshot("host:mxshell.tga");
       mx_printf("mxshell: shot %d\n", r);
-      MX_TEST_END(r ? 1 : 0);
+      test_end(r ? 1 : 0);
       return 0;
     }
   }

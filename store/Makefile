@@ -1,5 +1,5 @@
-# MXSTORE, the store of mx OS (an app of MXSHELL2; its index: ps2max32/store):
-# the app itself is built by the shell's Makefile (make store). This one makes
+# The store of mx OS (part of MXSHELL2; its index: ps2max32/store): the
+# shell's downloader is built by the shell's Makefile. This one makes
 # its network tests, MXOS programs (libmxk) in build/apps/mxshell/store:
 #
 #   tlstest.elf    DNS, a TLS handshake and an HTTPS GET, timed

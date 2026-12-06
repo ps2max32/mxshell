@@ -161,6 +161,8 @@ void tray_draw(void) {
     d_label(cx - lw / 2, cy + 22, "LAN", argb(on ? C_LAMP : C_FAINT, net.link ? 1 : 0.5f));
     x -= w + 14;
   }
+  /* the downloads (downloads.c) */
+  tray_downloads(&x, cy);
   /* the clock, when the time is known */
   char t[16];
   if (clock_text(t, sizeof t) == 0) {

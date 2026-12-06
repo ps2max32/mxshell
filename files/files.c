@@ -1,15 +1,14 @@
-/* Files: an app of MXSHELL2 (its Apps section). The memory cards, the USB
+/* Files: a page of MXSHELL2 (its tile in Apps). The memory cards, the USB
    drive, the HDD and the host: browse them, select, copy, move, rename,
-   delete, make folders. Penumbra as the shell: the shell's drawing, font,
-   video mode and notifications (src/), its own main loop.
+   delete, make folders. The shell steps and draws it each frame
+   (files_page_*); a long job draws its own frames.
 
    Three panes: the devices, the folder, and (16:9) what is selected. What
    the OS cannot do yet is done another way, until mxio has the calls
    (asked for): a folder is an entry without a size or an extension that
    opens as one (no type in a directory entry), rename and move are a copy and a delete (no rename),
-   and there is no free space to show. An ELF starts with
-   mx_loader_launch, Files waiting for its end (a kernel of version 24:
-   programs started by programs). */
+   and there is no free space to show. An ELF starts as a game does
+   (shell_run), back in Files after it. */
 #include <GL/gl.h>
 #include <mx/debug.h>
 #include <mx/dev.h>
@@ -25,11 +24,6 @@
 #include "mxgl.h"
 #include "pn.h"
 
-MX_CORE_HEAP(512 << 10);
-
-u32 pad_pressed, pad_held;
-int screen;
-int pad_on; /* pn.h */
 
 /* ---- the devices: the kernel's list (devlist.c), then the PC (host:),
    looked at when chosen ---- */
@@ -464,35 +458,9 @@ static void name_done(void) {
 /* an ELF: Files waits while it runs, its textures and libgl's memory
    given back; its end status as a notification when not 0 */
 static void start_elf(const char *path) {
-  static char args[256];
-  mx_snprintf(args, sizeof args, "%s", path);
-  u32 len = (u32)strlen(args) + 1;
-  /* it starts in Files' working directory (kernel version 40): its own */
-  char back[MX_FIO_CWD_MAX], dir[MX_FIO_CWD_MAX];
-  u32 d = 0;
-  for (u32 i = 0; args[i] && i < sizeof dir - 1; i++)
-    if (args[i] == ':' || args[i] == '/')
-      d = i + 1;
-  memcpy(dir, args, d);
-  dir[d] = 0;
-  int moved = d && mx_fio_getcwd(back, sizeof back) >= 0 && mx_fio_chdir(dir) == 0;
-  mxgl_suspend();
-  int st = mx_loader_launch(1, args, len, 0);
-  mxgl_resume();
-  if (moved)
-    mx_fio_chdir(back);
-  for (int i = 0; mxgl_suspended() && i < 50; i++)
-    mx_sleep_us(100000), mxgl_resume();
-  video_apply();
-  pad_on = mx_pad_init() >= 0;
-  char m[48];
-  if (st < 0)
+  /* the shell starts it as it starts a game (main.c), back here after it */
+  if (shell_run(path, SCR_FILES) < 0)
     toast(N_WARN, "Could not start", base_name(path), 1);
-  else if (st) {
-    mx_snprintf(m, sizeof m, "Ended with status %d", st);
-    toast(N_WARN, base_name(path), m, 1);
-  }
-  mx_printf("files: %s returned %d\n", path, st);
 }
 
 /* ---- the action menu ---- */
@@ -865,9 +833,8 @@ static void draw_busy(void) {
   d_text(FONT_SMALL, x + 32, y + 192, cancel ? "Stopping" : SYM_CIRCLE " Stop", argb(C_FAINT, 1));
 }
 
-static void frame(void) {
-  glClearColor((C_INK >> 16 & 255) / 255.0f, (C_INK >> 8 & 255) / 255.0f, (C_INK & 255) / 255.0f, 1);
-  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+/* what Files draws (the shell's page draws it in the shell's frame) */
+static void draw(void) {
   room_begin(-1);
   room_light(MARGIN + 160, 140, 520, 320, 0.05f);
   d_begin_2d();
@@ -892,6 +859,13 @@ static void frame(void) {
   case M_BUSY: draw_busy(); break;
   default: hints_draw(pane == P_DEVICES ? h_dev : h_list); break;
   }
+}
+
+/* a whole frame: a long job's, and the app's own loop */
+static void frame(void) {
+  glClearColor((C_INK >> 16 & 255) / 255.0f, (C_INK >> 8 & 255) / 255.0f, (C_INK & 255) / 255.0f, 1);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  draw();
   toast_draw();
   mxgl_end_frame();
   mxgl_frame_done();
@@ -972,8 +946,9 @@ static void browse_input(void) {
           toast(N_WARN, devs[dsel].name, "Not found", 0);
       }
     }
-    if (p & MX_PAD_CIRCLE)
-      mx_exit(0);
+    if (p & MX_PAD_CIRCLE) {
+      files_leave();
+    }
     return;
   }
   int rows = list_rows();
@@ -1058,183 +1033,45 @@ static void menu_input(void) {
   }
 }
 
-/* tests: every action once, in the folder open (ops) */
-static int find(const char *name) {
-  for (int i = 0; i < nents; i++)
-    if (!strcmp(ents[i].name, name))
-      return i;
-  return -1;
-}
-static int run_ops(void) {
-  int bad = 0;
-  char top[256];
-  strcpy(top, cwd);
-  /* a new folder */
-  kfor = K_MKDIR, strcpy(kbuf, "filestest"), name_done();
-  bad += find("filestest") < 0;
-  /* a folder copied into it: all that is in it */
-  sel = find("quake1");
-  bad += sel < 0;
-  do_copy(0);
-  join(cwd, sizeof cwd, top, "filestest"), list(0);
-  do_paste();
-  bad += find("quake1") < 0;
-  join(cwd, sizeof cwd, top, "filestest/quake1"), list(0);
-  bad += nents != 3;
-  mx_printf("files: copied folder: %d entries\n", nents);
-  /* renamed */
-  sel = find("game.ini");
-  kfor = K_RENAME, strcpy(kbuf, "renamed.ini"), name_done();
-  bad += find("renamed.ini") < 0 || find("game.ini") >= 0;
-  /* two files cut and pasted a folder up */
-  ents[find("cover.t8")].mark = 1, ents[find("renamed.ini")].mark = 1;
-  do_copy(1);
-  join(cwd, sizeof cwd, top, "filestest"), list(0);
-  do_paste();
-  bad += find("cover.t8") < 0 || find("renamed.ini") < 0;
-  join(cwd, sizeof cwd, top, "filestest/quake1"), list(0);
-  bad += nents != 1;
-  mx_printf("files: after the move: %d left\n", nents);
-  /* all of it deleted */
-  strcpy(cwd, top), list(0);
-  sel = find("filestest");
-  do_delete();
-  bad += find("filestest") >= 0;
-  mx_printf("files: ops %s (%d)\n", bad ? "FAILED" : "passed", bad);
-  return bad;
-}
 
-#ifdef MX_BIOS_CALLS
-/* the standalone build on PCSX2: arguments from host:files.txt */
-static char *file_args[8], file_buf[160];
-static int args_from_host(char ***argv) {
-  int fd = mx_fio_open("host:files.txt", MX_FIO_RDONLY), n = 0, argc = 1;
-  if (fd < 0)
-    return 1;
-  n = mx_fio_read(fd, file_buf, sizeof file_buf - 1);
-  mx_fio_close(fd);
-  file_buf[n > 0 ? n : 0] = 0;
-  file_args[0] = "files";
-  for (char *s = file_buf; *s && argc < 8;) {
-    while (*s == ' ' || *s == '\n')
-      *s++ = 0;
-    if (!*s)
-      break;
-    file_args[argc++] = s;
-    while (*s && *s != ' ' && *s != '\n')
-      s++;
-  }
-  *argv = file_args;
-  return argc;
-}
-#endif
 
-/* arguments (tests): dev=<n> open device n at the start, path=<dir> that
-   folder, sel=<n> its entry n, mark=<n> entries 0..n-1 selected,
-   menu (the actions), keys (the keyboard), ops (every action once),
-   run=<elf> start it, shot=<frames> the picture to
-   host:files.tga, mode=<video mode> */
-int main(int argc, char **argv) {
-  cfg_load();
-#ifdef MX_BIOS_CALLS
-  if (argc <= 1)
-    argc = args_from_host(&argv);
-#endif
-  int shot = 0, odev = -1, osel = 0, omark = 0, omenu = 0, okeys = 0, oops = 0;
-  const char *orun = 0, *odev_s = 0;
-  const char *opath = 0;
-  for (int i = 1; i < argc; i++) {
-    const char *a = argv[i];
-    if (!strncmp(a, "shot=", 5))
-      shot = atoi(a + 5);
-    else if (!strncmp(a, "dev=", 4))
-      odev_s = a + 4;
-    else if (!strncmp(a, "path=", 5))
-      opath = a + 5;
-    else if (!strncmp(a, "sel=", 4))
-      osel = atoi(a + 4);
-    else if (!strncmp(a, "mark=", 5))
-      omark = atoi(a + 5);
-    else if (!strcmp(a, "menu"))
-      omenu = 1;
-    else if (!strcmp(a, "keys"))
-      okeys = 1;
-    else if (!strcmp(a, "ops"))
-      oops = 1;
-    else if (!strncmp(a, "run=", 4))
-      orun = a + 4;
-    else if (!strncmp(a, "mode=", 5))
-      cfg_arg("video.mode", a + 5);
+/* ---- Files as a page of the shell (PLAN.md C6): opened from its tile in
+   Apps, a step and a draw each of the shell's frames, circle at the
+   devices back to Home ---- */
+void files_page_open(void) {
+  static int ready;
+  if (!ready) {
+    ents = malloc(MAXE * sizeof *ents);
+    buf = malloc(BUF);
+    if (!ents || !buf) {
+      free(ents), free(buf), ents = 0, buf = 0;
+      toast(N_WARN, "Files", "Not enough memory", 0);
+      return;
+    }
+    mx_timer_add(50000, 50000, clock_tick, 0);
+    ready = 1;
   }
-  ents = malloc(MAXE * sizeof *ents);
-  buf = malloc(BUF);
-  if (!ents || !buf)
-    return 1;
-  mxgl_init();
-  pad_on = mx_pad_init() >= 0;
-  video_apply();
-  mx_timer_add(50000, 50000, clock_tick, 0);
+  mode = M_BROWSE;
   devs_refresh();
-  /* tests: dev=<n> the n-th device, or dev=<name> the one whose name starts so (dev=host) */
-  if (odev_s)
-    for (int d = 0; d < ndev; d++)
-      if ((odev_s[0] >= '0' && odev_s[0] <= '9') ? d == atoi(odev_s) : !strncmp(devs[d].root, odev_s, strlen(odev_s)))
-        odev = d;
+  screen = SCR_FILES;
+}
 
-  for (;;) {
-    ticks++;
-    read_pad();
-    if (ticks % 15 == 0)
-      devs_refresh(), look_step();
-    if (odev >= 0 && devs[odev].state != ST_LOOKING) {
-      if (devs[odev].state == ST_UNKNOWN)
-        devs[odev].state = ST_LOOKING;
-      else {
-        if (devs[odev].state == ST_READY) {
-          open_dev(odev);
-          if (opath) {
-            join(cwd, sizeof cwd, devs[odev].root, opath);
-            list(0);
-          }
-          sel = osel < nents ? osel : 0;
-          for (int i = 0; i < omark && i < nents; i++)
-            ents[i].mark = 1;
-          if (omenu)
-            menu_open();
-          if (okeys)
-            keys_open(K_MKDIR);
-          if (orun) {
-            char p2[256];
-            join(p2, sizeof p2, cwd, orun);
-            start_elf(p2);
-          }
-          if (oops) {
-            int r = run_ops();
-            MX_TEST_END(r ? 1 : 0);
-            return r;
-          }
-        }
-        odev = -1;
-      }
-    }
-    toast_step();
-    switch (mode) {
-    case M_BROWSE: browse_input(); break;
-    case M_MENU: menu_input(); break;
-    case M_CONFIRM:
-      if (pad_pressed & MX_PAD_CROSS)
-        do_delete();
-      else if (pad_pressed & MX_PAD_CIRCLE)
-        mode = M_BROWSE;
-      break;
-    case M_KEYS: keys_input(); break;
-    }
-    frame();
-    if (shot && ticks == (u32)shot) {
-      int r = mxgl_screenshot("host:files.tga");
-      mx_printf("files: shot %d\n", r);
-      MX_TEST_END(r ? 1 : 0);
-      return 0;
-    }
+void files_leave(void) { screen = SCR_HOME; }
+
+void files_page_step(void) {
+  if (ticks % 15 == 0)
+    devs_refresh(), look_step();
+  switch (mode) {
+  case M_BROWSE: browse_input(); break;
+  case M_MENU: menu_input(); break;
+  case M_CONFIRM:
+    if (pad_pressed & MX_PAD_CROSS)
+      do_delete();
+    else if (pad_pressed & MX_PAD_CIRCLE)
+      mode = M_BROWSE;
+    break;
+  case M_KEYS: keys_input(); break;
   }
 }
+
+void files_page_draw(void) { draw(); }

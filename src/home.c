@@ -22,20 +22,46 @@ int home_sec;
 const char *const sec_name[NSECS] = {"Games", "Apps", "Settings"};
 static int focus_of[NSECS];
 
-/* the row of the section: the programs that name it (Settings: its pages) */
-static int row[MAX_GAMES], nrow, row_sec = -1, row_n = -1;
+/* the row of the section: the programs that name it, installed, and last
+   the Store tile when the store has more for it; in the store (cross on
+   that tile) the store's programs of the section alone */
+#define STORE_TILE (-2)
+int home_store; /* the shelf shows the store's programs */
+static int row[MAX_GAMES + 1], nrow, nstore;
 static int ntiles(void) {
-  if (row_sec != home_sec || row_n != ngames) {
-    nrow = 0;
-    for (int i = 0; i < ngames; i++)
-      if (games[i].sec == home_sec)
+  nrow = nstore = 0;
+  for (int i = 0; i < ngames; i++)
+    if (games[i].sec == home_sec) {
+      nstore += games[i].store != 0;
+      if ((games[i].store != 0) == (home_store != 0))
         row[nrow++] = i;
-    row_sec = home_sec, row_n = ngames;
-  }
+    }
+  if (!home_store && nstore)
+    row[nrow++] = STORE_TILE;
   return nrow;
 }
-/* the game of tile i, -1: none */
-static int game_at(int i) { return i >= 0 && i < ntiles() ? row[i] : -1; }
+/* the game of tile i, -1: none (STORE_TILE: the store's) */
+static int game_at(int i) {
+  int n = ntiles();
+  return i >= 0 && i < n && row[i] >= 0 ? row[i] : -1;
+}
+static int store_at(int i) { return i >= 0 && i < ntiles() && row[i] == STORE_TILE; }
+
+/* into the store's shelf, or out of it onto its tile */
+static void store_go(int in) {
+  if (in) {
+    focus_of[home_sec] = focus;
+    home_store = 1, focus = 0;
+  } else {
+    home_store = 0;
+    int n = ntiles();
+    focus = n - 1;
+    for (int i = 0; i < n; i++)
+      if (row[i] == STORE_TILE)
+        focus = i;
+  }
+  home_enter();
+}
 
 int focus_game(void) { return game_at(focus); }
 
@@ -44,6 +70,19 @@ void home_enter(void) {
   if (focus >= n)
     focus = n ? n - 1 : 0;
   fpos.x = (float)focus, fpos.v = 0;
+}
+
+void home_focus_on(int g) {
+  if (g < 0 || g >= ngames || games[g].sec == SEC_SETTINGS)
+    return;
+  focus_of[home_sec] = focus;
+  home_sec = games[g].sec;
+  home_store = games[g].store != 0;
+  int n = ntiles();
+  for (int i = 0; i < n; i++)
+    if (row[i] == g)
+      focus = i;
+  home_enter();
 }
 
 static void section_go(int d) {
@@ -55,6 +94,8 @@ static void section_go(int d) {
     settings_enter();
     return;
   }
+  if (home_store)
+    store_go(0);
   focus_of[home_sec] = focus;
   home_sec = s, focus = focus_of[s];
   home_enter();
@@ -84,14 +125,11 @@ static void layout(int i, struct tile_look *t) {
     t->base = games[g].base;
     t->tex = games[g].tex;
     t->tex_u = 1, t->tex_v = games[g].tex_v;
+    /* the store's: dimmed, lit a little more when focused */
+    if (games[g].store && !home_store)
+      t->fade *= 0.42f + 0.33f * l;
   } else
-    t->base = 0x23262C;
-}
-
-void home_focus_rect(float r[4]) {
-  struct tile_look t;
-  layout(focus, &t);
-  r[0] = t.x, r[1] = t.y, r[2] = t.w, r[3] = t.h;
+    t->base = store_at(i) ? 0x1C3A5A : 0x23262C;
 }
 
 u32 home_focus_colour(void) {
@@ -107,12 +145,15 @@ static void tile_text(int i, const struct tile_look *t, float k) {
     return;
   float a = t->fade * (0.45f + 0.55f * t->lit);
   int g = game_at(i);
-  const char *name = g >= 0 ? games[g].title : "";
+  const char *name = g >= 0 ? games[g].title : store_at(i) ? "Store" : "";
   int size = t->lit > 0.5f ? FONT_TITLE : FONT_TILE;
   float pad = 14 + 2 * t->lit + 4 * k;
   d_text_fit(size, FONT_BODY, t->x + pad, t->y + pad + (t->lit > 0.5f ? 26 : 20) + 4 * k, t->w - 2 * pad, name,
              argb(C_WHITE, a));
-  const char *sub = g >= 0 ? (games[g].type[0] ? games[g].type : home_sec == SEC_GAMES ? "Game" : sec_name[home_sec]) : "System";
+  char more[24];
+  mx_snprintf(more, sizeof more, "%d to install", nstore);
+  const char *sub = g >= 0 ? (games[g].type[0] ? games[g].type : home_sec == SEC_GAMES ? "Game" : sec_name[home_sec])
+                    : store_at(i) ? more : "System";
   d_label(t->x + 16 + 4 * k, t->y + t->h - 16 - 6 * k, sub, argb(C_WHITE, 0.7f * a));
 }
 
@@ -132,9 +173,46 @@ static void caption(float x) {
     title = gm->title;
     mx_snprintf(meta, sizeof meta, "%s%s%s%s%s", gm->year, gm->year[0] ? DOT : "", gm->type,
                 gm->type[0] ? DOT : "", where);
+    if (gm->builtin == BI_DOWNLOADS) {
+      store_watch();
+      downloads_summary(meta, sizeof meta);
+    } else if (gm->builtin)
+      mx_snprintf(meta, sizeof meta, "%s" DOT "part of the shell", gm->type);
     act = kick;
     if (g == run_game)
       kick = "Paused", act = "Resume";
+    if (!gm->store && store_installing(gm->dir)) {
+      /* being installed (its data after it): not to be played yet */
+      float pct;
+      const char *st = store_job_state(gm->dir, &pct);
+      u32 n = (u32)strlen(meta);
+      kick = "Installing", act = 0;
+      if (st)
+        mx_snprintf(meta + n, sizeof meta - n, DOT "%s", st);
+    } else if (!gm->store) {
+      /* an update: running, or there */
+      float pct;
+      const char *st = store_job_state(gm->dir, &pct);
+      u32 n = (u32)strlen(meta);
+      if (st)
+        mx_snprintf(meta + n, sizeof meta - n, DOT "Update: %s", st);
+      else if (gm->upd)
+        mx_snprintf(meta + n, sizeof meta - n, DOT "Update %s there", gm->upd_version);
+    }
+    if (gm->store) {
+      /* the store's: Install, or what the downloader does with it */
+      float pct;
+      const char *st = store_job_state(gm->dir, &pct);
+      kick = "In the store";
+      act = st ? 0 : "Install";
+      mx_snprintf(meta, sizeof meta, "%s%s%s%s%u.%u MB to download%s%s", gm->year, gm->year[0] ? DOT : "", gm->type,
+                  gm->type[0] ? DOT : "", gm->size_kb / 1024, (gm->size_kb % 1024) * 10 / 1024, st ? DOT : "",
+                  st ? st : "");
+    }
+  } else if (store_at(focus)) {
+    kick = "Store", title = "Store", act = "Open";
+    mx_snprintf(meta, sizeof meta, "%d %s to install from the store", nstore,
+                home_sec == SEC_GAMES ? (nstore == 1 ? "game" : "games") : (nstore == 1 ? "program" : "programs"));
   } else {
     /* a section with nothing in it */
     kick = sec_name[home_sec], title = games_searching ? "Looking" : "Nothing here yet", act = 0;
@@ -249,7 +327,11 @@ void home_scene(float k, const struct tile_look *slab) {
   static const char *const hints_play[] = {SYM_CROSS, "Open", SYM_TRIANGLE, "Details", "L1", "Section", "R1", "Section", 0};
   static const char *const hints_sys[] = {SYM_CROSS, "Open", "L1", "Section", "R1", "Section", 0};
   static const char *const hints_none[] = {"L1", "Section", "R1", "Section", 0};
-  hints_draw(n == 0 ? hints_none : game_at(focus) >= 0 ? hints_play : hints_sys);
+  static const char *const hints_store[] = {SYM_CROSS, "Install", SYM_TRIANGLE, "Details", SYM_CIRCLE, "Back", 0};
+  static const char *const hints_back[] = {SYM_CIRCLE, "Back", 0};
+  int fg = game_at(focus);
+  hints_draw(home_store ? (fg >= 0 ? hints_store : hints_back)
+             : n == 0 ? hints_none : fg >= 0 ? hints_play : hints_sys);
   ui_fade = 1;
   if (!slab)
     status_draw();
@@ -257,6 +339,11 @@ void home_scene(float k, const struct tile_look *slab) {
 
 void home_input(void) {
   int n = ntiles();
+  if (home_store && n == 0) {
+    /* all of it installed: back to the shelf */
+    store_go(0);
+    n = ntiles();
+  }
   if (pad_pressed & MX_PAD_LEFT && focus > 0)
     focus--;
   if (pad_pressed & MX_PAD_RIGHT && focus + 1 < n)
@@ -265,7 +352,21 @@ void home_input(void) {
     section_go(-1);
   if (pad_pressed & MX_PAD_R1)
     section_go(1);
-  if (pad_pressed & MX_PAD_CROSS && n > 0) {
+  if (home_store && pad_pressed & MX_PAD_CIRCLE) {
+    store_go(0);
+    return;
+  }
+  if (pad_pressed & MX_PAD_CROSS && store_at(focus)) {
+    store_go(1);
+    return;
+  }
+  if (pad_pressed & MX_PAD_CROSS && n > 0 && game_at(focus) >= 0 && games[game_at(focus)].store) {
+    float pct;
+    if (!store_job_state(games[game_at(focus)].dir, &pct))
+      store_install(game_at(focus));
+  } else if (pad_pressed & MX_PAD_CROSS && n > 0 && game_at(focus) >= 0 && store_installing(games[game_at(focus)].dir)) {
+    ; /* being installed: not yet */
+  } else if (pad_pressed & MX_PAD_CROSS && n > 0) {
     int g = game_at(focus);
     /* its data in two versions, none chosen: the hub asks which first */
     if (g >= 0 && (g == run_game || !hub_ask(g)))
