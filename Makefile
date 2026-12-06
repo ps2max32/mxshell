@@ -167,7 +167,7 @@ $(OUT)/PS2MAX/mxshell/MXSHELL.ELF: $(OUT)/MXOS/MXSHELL.ELF $(HERE)/src/game.ini
 	cp $(HERE)/src/game.ini $(dir $@)
 
 # The store's package (ps2max32/store docs/index-format.md, "The package"):
-# mxshell/ with MXSHELL.ELF and its game.ini (Files, Media and the store are
+# mxshell/ with MXSHELL.ELF and its game.ini (Files and the store are
 # in it). The CI releases it on a tag v*
 PACKAGES = mxshell/MXSHELL.ELF
 package: $(foreach p,$(PACKAGES),$(OUT)/$(firstword $(subst /, ,$(p)))-ps2max.zip)
